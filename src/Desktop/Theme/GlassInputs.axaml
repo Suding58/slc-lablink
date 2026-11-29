@@ -1,0 +1,282 @@
+<Styles xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:desktop="using:Classroom.Desktop">
+  <Styles.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="LabControlWarm" Color="#FFF0D9"/>
+          <SolidColorBrush x:Key="LabControlWarmInk" Color="#87500E"/>
+          <SolidColorBrush x:Key="LabControlWarmLine" Color="#DBAC68"/>
+          <LinearGradientBrush x:Key="LabField" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#F4FFFFFF" Offset="0"/>
+            <GradientStop Color="#E3EBF7" Offset="1"/>
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="LabFieldHover" Color="#F4F8FF"/>
+          <SolidColorBrush x:Key="LabFieldFocus" Color="#FFFFFF"/>
+          <SolidColorBrush x:Key="LabFieldLine" Color="#C4D5E9"/>
+          <SolidColorBrush x:Key="LabFocusRing" Color="#4674DC"/>
+          <SolidColorBrush x:Key="LabInputInk" Color="#13274A"/>
+          <SolidColorBrush x:Key="LabPlaceholder" Color="#536A88"/>
+          <SolidColorBrush x:Key="LabSelection" Color="#DCE9FF"/>
+          <SolidColorBrush x:Key="LabSelectedHover" Color="#C9DDFF"/>
+          <SolidColorBrush x:Key="LabPopup" Color="#F4F8FF"/>
+          <SolidColorBrush x:Key="LabAccentInk" Color="#2954BC"/>
+          <SolidColorBrush x:Key="LabPrimary" Color="#2855C5"/>
+          <SolidColorBrush x:Key="LabPrimaryHover" Color="#2048AA"/>
+          <SolidColorBrush x:Key="LabStationOnline" Color="#D9F3E9"/>
+          <SolidColorBrush x:Key="LabStationOnlineInk" Color="#167459"/>
+          <SolidColorBrush x:Key="LabStationOffline" Color="#E8EDF5"/>
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="LabControlWarm" Color="#4D3823"/>
+          <SolidColorBrush x:Key="LabControlWarmInk" Color="#FFD097"/>
+          <SolidColorBrush x:Key="LabControlWarmLine" Color="#A67844"/>
+          <LinearGradientBrush x:Key="LabField" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#394D68" Offset="0"/>
+            <GradientStop Color="#243652" Offset="1"/>
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="LabFieldHover" Color="#344B6C"/>
+          <SolidColorBrush x:Key="LabFieldFocus" Color="#2C4261"/>
+          <SolidColorBrush x:Key="LabFieldLine" Color="#506684"/>
+          <SolidColorBrush x:Key="LabFocusRing" Color="#9ABBFF"/>
+          <SolidColorBrush x:Key="LabInputInk" Color="#F0F6FF"/>
+          <SolidColorBrush x:Key="LabPlaceholder" Color="#B8CAE1"/>
+          <SolidColorBrush x:Key="LabSelection" Color="#344F76"/>
+          <SolidColorBrush x:Key="LabSelectedHover" Color="#416492"/>
+          <SolidColorBrush x:Key="LabPopup" Color="#1C304C"/>
+          <SolidColorBrush x:Key="LabAccentInk" Color="#A9C6FF"/>
+          <SolidColorBrush x:Key="LabPrimary" Color="#2D5ACC"/>
+          <SolidColorBrush x:Key="LabPrimaryHover" Color="#3869DE"/>
+          <SolidColorBrush x:Key="LabStationOnline" Color="#214941"/>
+          <SolidColorBrush x:Key="LabStationOnlineInk" Color="#91E3BF"/>
+          <SolidColorBrush x:Key="LabStationOffline" Color="#2A3B55"/>
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Styles.Resources>
+
+  <Style Selector="TextBox">
+    <Setter Property="CornerRadius" Value="14"/>
+    <Setter Property="MinHeight" Value="41"/>
+    <Setter Property="Padding" Value="13,8"/>
+    <Setter Property="FocusAdorner" Value="{x:Null}"/>
+    <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+    <Setter Property="Background" Value="{DynamicResource LabField}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="SelectionBrush" Value="{DynamicResource LabSelectedHover}"/>
+  </Style>
+  <Style Selector="TextBox[AcceptsReturn=False]">
+    <Setter Property="Height" Value="46"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Disabled"/>
+    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Hidden"/>
+  </Style>
+  <Style Selector="TextBox /template/ TextBlock#PART_Watermark">
+    <Setter Property="Foreground" Value="{DynamicResource LabPlaceholder}"/>
+  </Style>
+  <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource LabFieldHover}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+  </Style>
+  <Style Selector="TextBox:focus-within /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource LabFieldFocus}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LabFocusRing}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+  </Style>
+  <Style Selector="TextBox:disabled /template/ Border#PART_BorderElement">
+    <Setter Property="Opacity" Value="0.58"/>
+  </Style>
+
+  <Style Selector="ComboBox, DatePicker, CalendarDatePicker">
+    <Setter Property="CornerRadius" Value="14"/>
+    <Setter Property="Height" Value="46"/>
+    <Setter Property="Background" Value="{DynamicResource LabField}"/>
+    <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+  </Style>
+  <Style Selector="CalendarDatePicker">
+    <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    <Setter Property="VerticalContentAlignment" Value="Center"/>
+    <Setter Property="Padding" Value="9,0"/>
+  </Style>
+  <Style Selector="CalendarDatePicker /template/ TextBox#PART_TextBox">
+    <Setter Property="Height" Value="NaN"/>
+    <Setter Property="MinHeight" Value="0"/>
+  </Style>
+  <Style Selector="CalendarDatePicker /template/ Button#PART_Button">
+    <Setter Property="Width" Value="36"/>
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="Transparent">
+          <desktop:SolarGlyph Glyph="calendar" Foreground="{DynamicResource LabAccentInk}"
+                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="CalendarDatePicker /template/ TextBox#PART_TextBox:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+  </Style>
+  <Style Selector="CalendarDatePicker:pointerover /template/ Border#Background">
+    <Setter Property="Background" Value="{DynamicResource LabFieldHover}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+  </Style>
+  <Style Selector="CalendarDatePicker:focus-within /template/ Border#Background">
+    <Setter Property="Background" Value="{DynamicResource LabFieldFocus}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LabFocusRing}"/>
+    <Setter Property="BorderThickness" Value="1"/>
+  </Style>
+  <Style Selector="ComboBox">
+    <Setter Property="Padding" Value="13,8"/>
+    <Setter Property="PlaceholderForeground" Value="{DynamicResource LabPlaceholder}"/>
+  </Style>
+  <Style Selector="ComboBox:pointerover /template/ Border#Background, ComboBox:pressed /template/ Border#Background">
+    <Setter Property="Background" Value="{DynamicResource LabFieldHover}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+  </Style>
+  <Style Selector="ComboBox:focus-visible /template/ Border#HighlightBackground">
+    <Setter Property="Background" Value="{DynamicResource LabFieldFocus}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LabFocusRing}"/>
+  </Style>
+  <Style Selector="ComboBox[IsEnabled=True] /template/ Border#DropDownOverlay">
+    <Setter Property="IsVisible" Value="True"/>
+    <Setter Property="IsHitTestVisible" Value="False"/>
+    <Setter Property="Background" Value="{DynamicResource LabSelection}"/>
+    <Setter Property="Width" Value="27"/>
+    <Setter Property="Margin" Value="0,5,5,5"/>
+    <Setter Property="CornerRadius" Value="9"/>
+  </Style>
+  <Style Selector="ComboBox[IsEnabled=True] /template/ PathIcon#DropDownGlyph">
+    <Setter Property="Foreground" Value="{DynamicResource LabAccentInk}"/>
+    <Setter Property="Width" Value="12"/>
+    <Setter Property="Margin" Value="0,0,12,0"/>
+  </Style>
+  <Style Selector="ComboBox[IsDropDownOpen=True] /template/ PathIcon#DropDownGlyph">
+    <Setter Property="RenderTransform" Value="rotate(180deg)"/>
+  </Style>
+  <Style Selector="ComboBox:pointerover /template/ Border#DropDownOverlay, ComboBox[IsDropDownOpen=True] /template/ Border#DropDownOverlay">
+    <Setter Property="Background" Value="{DynamicResource LabSelectedHover}"/>
+  </Style>
+  <Style Selector="ComboBox:disabled /template/ Border#DropDownOverlay">
+    <Setter Property="Opacity" Value="0.45"/>
+  </Style>
+  <Style Selector="ComboBox[IsDropDownOpen=True] /template/ Border#PopupBorder">
+    <Setter Property="Background" Value="{DynamicResource LabPopup}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+    <Setter Property="CornerRadius" Value="14"/>
+    <Setter Property="Padding" Value="5"/>
+  </Style>
+  <Style Selector="ComboBoxItem">
+    <Setter Property="CornerRadius" Value="9"/>
+    <Setter Property="Padding" Value="10,7"/>
+    <Setter Property="MinHeight" Value="34"/>
+    <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+  </Style>
+  <Style Selector="ComboBoxItem:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource LabFieldHover}"/>
+    <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+  </Style>
+  <Style Selector="ComboBoxItem:selected /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource LabSelection}"/>
+    <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+  </Style>
+  <Style Selector="ComboBoxItem:selected:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource LabSelectedHover}"/>
+  </Style>
+
+  <Style Selector="ListBox">
+    <Setter Property="Background" Value="Transparent"/>
+    <Setter Property="BorderThickness" Value="0"/>
+  </Style>
+  <Style Selector="ListBoxItem">
+    <Setter Property="CornerRadius" Value="12"/>
+    <Setter Property="Margin" Value="0,2"/>
+  </Style>
+  <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource LabFieldHover}"/>
+  </Style>
+  <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBoxItem:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource LabSelection}"/>
+  </Style>
+  <Style Selector="ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource LabSelectedHover}"/>
+  </Style>
+  <Style Selector="ListBox.overview-stations ListBoxItem">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="BorderThickness" Value="1"/>
+    <Setter Property="BorderBrush" Value="Transparent"/>
+  </Style>
+  <Style Selector="ListBox.overview-stations ListBoxItem:selected">
+    <Setter Property="BorderBrush" Value="{DynamicResource LabFocusRing}"/>
+  </Style>
+  <Style Selector="Button.glass-action:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{Binding Background, RelativeSource={RelativeSource TemplatedParent}}"/>
+    <Setter Property="Opacity" Value="0.88"/>
+  </Style>
+  <Style Selector="Button.glass-action:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{Binding Background, RelativeSource={RelativeSource TemplatedParent}}"/>
+    <Setter Property="Opacity" Value="0.76"/>
+  </Style>
+
+  <Style Selector="Border.station-mark">
+    <Setter Property="Width" Value="30"/>
+    <Setter Property="Height" Value="30"/>
+    <Setter Property="Padding" Value="6"/>
+    <Setter Property="CornerRadius" Value="9"/>
+    <Setter Property="Background" Value="{DynamicResource LabStationOffline}"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style Selector="Border.station-mark.online">
+    <Setter Property="Background" Value="{DynamicResource LabStationOnline}"/>
+  </Style>
+  <Style Selector="Border.station-mark desktop|SolarGlyph">
+    <Setter Property="Foreground" Value="{DynamicResource LabPlaceholder}"/>
+  </Style>
+  <Style Selector="Border.station-mark.online desktop|SolarGlyph">
+    <Setter Property="Foreground" Value="{DynamicResource LabStationOnlineInk}"/>
+  </Style>
+
+  <Style Selector="RadioButton.viewer-mode">
+    <Setter Property="Height" Value="36"/>
+    <Setter Property="MinHeight" Value="0"/>
+    <Setter Property="Padding" Value="8,4"/>
+    <Setter Property="CornerRadius" Value="10"/>
+    <Setter Property="FontWeight" Value="Medium"/>
+    <Setter Property="Foreground" Value="{DynamicResource LabPlaceholder}"/>
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border x:Name="ModeSurface" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
+          <ContentPresenter Content="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                            VerticalAlignment="Center" HorizontalAlignment="Center"/>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="RadioButton.viewer-mode:checked">
+    <Setter Property="Foreground" Value="{DynamicResource LabAccentInk}"/>
+  </Style>
+  <Style Selector="RadioButton.viewer-mode:pointerover /template/ Border#ModeSurface">
+    <Setter Property="Background" Value="{DynamicResource LabFieldHover}"/>
+  </Style>
+  <Style Selector="RadioButton.viewer-mode:checked /template/ Border#ModeSurface">
+    <Setter Property="Background" Value="{DynamicResource LabSelection}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+  </Style>
+  <Style Selector="RadioButton.viewer-mode:focus-visible /template/ Border#ModeSurface">
+    <Setter Property="BorderBrush" Value="{DynamicResource LabFocusRing}"/>
+  </Style>
+  <Style Selector="RadioButton.viewer-mode.control-active">
+    <Setter Property="Foreground" Value="{DynamicResource LabControlWarmInk}"/>
+  </Style>
+  <Style Selector="RadioButton.viewer-mode.control-active /template/ Border#ModeSurface">
+    <Setter Property="Background" Value="{DynamicResource LabControlWarm}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource LabControlWarmLine}"/>
+  </Style>
+  <Style Selector="RadioButton.viewer-mode:disabled">
+    <Setter Property="Opacity" Value="0.5"/>
+  </Style>
+</Styles>

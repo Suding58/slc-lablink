@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Using Include="Microsoft.Extensions.Logging" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+    <ProjectReference Include="..\..\src\Client\Classroom.Client.csproj" />
+    <Compile Include="..\..\src\Server\Directory\StudentDirectory.cs" Link="StudentDirectory.cs" />
+    <Compile Include="..\..\src\Server\Directory\StudentSourceStore.cs" Link="StudentSourceStore.cs" />
+    <Compile Include="..\..\src\Server\Activity\ActivityStore.cs" Link="ActivityStore.cs" />
+    <Compile Include="..\..\src\Server\School.cs" Link="School.cs" />
+    <Compile Include="..\..\src\Server\Enrollment\StationPairings.cs" Link="StationPairings.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
+    <Compile Include="Theme/DesktopTheme.cs" />
+    <Compile Include="Diagnostics/LanTrafficMeter.cs" />
+    <AvaloniaResource Include="Theme/GlassInputs.axaml" Link="GlassInputs.axaml" />
+    <ProjectReference Include="../Client/Classroom.Client.csproj" />
+    <AvaloniaResource Include="../Branding/Fonts/Niramit-*.ttf" Link="Assets/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../Branding/Fonts/Niramit-OFL.txt" Link="Assets/Niramit-OFL.txt" />
+    <EmbeddedResource Include="../Branding/Icons/Desktop-Solar.json" LogicalName="solar-paths.json" />
+    <AvaloniaResource Include="../Branding/SLC-LabLink.ico" Link="Assets/SLC-LabLink.ico" />
+    <AvaloniaResource Include="../Branding/SLC-LabLink-Title.png" Link="Assets/SLC-LabLink-Title.png" />
+  </ItemGroup>
+</Project>

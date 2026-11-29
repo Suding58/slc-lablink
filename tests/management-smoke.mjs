@@ -1,0 +1,308 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
+import { createHash, randomUUID } from 'node:crypto';
+
+const executable = resolve(process.argv[2] ?? 'src/Server/bin/Debug/net10.0/Classroom.Server.exe');
+const lab = await mkdtemp(join(tmpdir(), 'classroom-management-'));
+const portProbe = createServer();
+await new Promise(done => portProbe.listen(0, '127.0.0.1', done));
+const origin = 'http://127.0.0.1:' + portProbe.address().port;
+await new Promise(done => portProbe.close(done));
+let server;
+
+function run(args, options = {}) {
+  return spawn(executable, args, { windowsHide: true, stdio: 'ignore', ...options });
+}
+
+function waitExit(process) {
+  return new Promise((done, fail) => {
+    process.once('exit', done);
+    process.once('error', fail);
+  });
+}
+
+async function start() {
+  server = run([], { env: { ...process.env, CLASSROOM_CONFIG: join(lab, 'server.json'), STUDENT_LOOKUP_API_KEY: '' } });
+  for (let i = 0; i < 75; i++) {
+    try { if ((await fetch(origin + '/health')).ok) return; }
+    catch {}
+    if (server.exitCode !== null) throw new Error('Test server exited. Check whether local port 5079 is already in use.');
+    await pause(100);
+  }
+  throw new Error('Test server never started.');
+}
+
+async function stop() {
+  if (server?.exitCode === null) {
+    const finished = waitExit(server);
+    server.kill();
+    await finished;
+  }
+}
+
+async function call(path, { token, body, code = 200, raw, post = false } = {}) {
+  const headers = token ? { Authorization: 'Bearer ' + token } : {};
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const response = await fetch(origin + path, {
+    method: post || body !== undefined || raw !== undefined ? 'POST' : 'GET',
+    headers, body: raw ?? (body === undefined ? undefined : JSON.stringify(body)), signal: AbortSignal.timeout(5000)
+  });
+  assert.equal(response.status, code, path + ' ' + await response.clone().text());
+  return response;
+}
+
+try {
+  assert.equal(await waitExit(run(['--initialize', lab, origin, '3'])), 0);
+  const config = async name => JSON.parse(await readFile(join(lab, name + '.json'), 'utf8'));
+  const credentials = (await config('credentials')).teacher;
+  const tokens = await Promise.all(['pc01', 'pc02'].map(async id => {
+    const device = await config(id);
+    return device.deviceId + '.' + device.deviceKey;
+  }));
+  const [one, two] = tokens;
+  const configuredStations = (await config('server')).devices;
+  const pairings = Object.fromEntries(configuredStations.filter(device => ['pc01', 'pc02'].includes(device.id))
+    .map(device => [device.id, { id: randomUUID(), keyHash: device.keyHash, pairedAt: new Date().toISOString() }]));
+  await writeFile(join(lab, 'activity.pairings.json'), JSON.stringify(pairings));
+  await start();
+  const login = async () => (await (await call('/api/teacher/login', { body: credentials })).json()).token;
+  let teacher = await login();
+  const tap = (path, args = {}) => call('/api/teacher/tools/' + path, { token: teacher, ...args });
+  const desk = async (token, path = '', args = {}) =>
+    await call('/api/station/tools' + path, { token, ...args });
+  const ping = async token => await call('/api/station/pulse', {
+    token, body: { video: false, management: true, webManagement: true, entry: token === one ? 1 : 0,
+      wallpaperTools: token === one, signOutTools: token === one }
+  });
+  await Promise.all(tokens.map(ping));
+  await tap('recent', { token: one, code: 403 });
+  const noticePath = '/api/teacher/screen-notices';
+  const viewNotice = async (token, enabled = true) => (await (await call('/api/station/pulse', {
+    token, body: { video: false, management: true, screenNotices: enabled, entry: token === one ? 1 : 0,
+      wallpaperTools: token === one, signOutTools: token === one }
+  })).json()).notice;
+  const submitNotice = async (body, code = 200) => await call(noticePath, { token: teacher, body, code });
+  const reportNotice = async (token, id, stage, code = 204) =>
+    await call('/api/station/screen-notices/report', { token, body: [{ id, stage }], code });
+  const statusOf = async (id, device) => (await (await call(noticePath, { token: teacher })).json())
+    .find(batch => batch.notice.id === id)?.targets.find(target => target.device === device);
+  await call(noticePath, { token: one, code: 403 });
+  await submitNotice({ kind: 99, message: 'invalid', devices: ['pc01'] }, 400);
+  await submitNotice({ kind: 0, message: ' ', devices: ['pc01'] }, 400);
+  const announcement = (await (await submitNotice({ kind: 0, message: 'ประกาศทดสอบ', devices: ['pc01'] })).json()).notice;
+  assert.equal(await viewNotice(one, false), null);
+  assert.equal(await viewNotice(two), null);
+  assert.equal((await viewNotice(one)).id, announcement.id);
+  await reportNotice(two, announcement.id, 1);
+  assert.equal((await statusOf(announcement.id, 'pc01')).stage, 0);
+  await reportNotice(one, announcement.id, 1);
+  assert.equal((await statusOf(announcement.id, 'pc01')).stage, 1);
+  await reportNotice(one, announcement.id, 4);
+  assert.equal(await viewNotice(one), null);
+  assert.equal((await statusOf(announcement.id, 'pc01')).stage, 4);
+  const taskMessage = (await (await submitNotice({ kind: 2, message: 'เปิดใบงาน', devices: ['pc01'] })).json()).notice;
+  await reportNotice(one, taskMessage.id, 1);
+  const urgentBatch = await (await submitNotice({ kind: 3, title: 'ทดสอบเร่งด่วน', message: 'หยุดใช้งานชั่วคราว', all: true })).json();
+  const urgent = urgentBatch.notice;
+  assert.deepEqual(urgentBatch.targets.map(row => row.device), ['pc01', 'pc02']);
+  assert.equal((await viewNotice(one)).id, urgent.id);
+  assert.equal((await viewNotice(two)).id, urgent.id);
+  await reportNotice(one, urgent.id, 1);
+  await reportNotice(one, urgent.id, 3);
+  assert.equal((await statusOf(urgent.id, 'pc01')).stage, 1);
+  await reportNotice(one, urgent.id, 2);
+  const acknowledgedNotice = await statusOf(urgent.id, 'pc01');
+  assert.equal(acknowledgedNotice.stage, 2);
+  assert.ok(acknowledgedNotice.displayedAt);
+  assert.equal((await viewNotice(one)).id, taskMessage.id);
+  await reportNotice(one, taskMessage.id, 2);
+  await reportNotice(two, urgent.id, 1);
+  await tap('action', { body: { devices: ['pc01', 'pc03'], kind: 5, value: 35 } });
+  let batchRows = await (await tap('recent')).json();
+  assert.equal(batchRows.length, 2);
+  assert.equal(batchRows[0].batch, batchRows[1].batch);
+  assert.equal(batchRows.find(row => row.device === 'pc03').status, 'offline');
+  assert.equal(batchRows.find(row => row.device === 'pc01').status, 'queued');
+  const [{ id: resultJob }] = (await (await desk(one)).json()).tasks;
+  batchRows = await (await tap('recent')).json();
+  assert.equal(batchRows.find(row => row.id === resultJob).status, 'sent');
+  await desk(one, '/report', { code: 204, body: { id: resultJob, success: true, message: 'volume changed' } });
+  await tap('action', { body: { devices: ['pc03'], kind: 5, value: 65 } });
+  batchRows = await (await tap('recent')).json();
+  const completed = batchRows.find(row => row.id === resultJob);
+  assert.equal(completed.status, 'done');
+  assert.notEqual(completed.batch, batchRows[0].batch);
+  await desk(teacher, '', { code: 403 });
+  await call('/api/station/guest-access', { token: teacher, body: credentials, code: 403 });
+  await call('/api/station/guest-access', { token: one, body: { ...credentials, password: 'wrong-fixture-password' }, code: 401 });
+  await call('/api/station/guest-access', { token: one, body: credentials, code: 204 });
+  await tap('action', { token: one, body: { devices: ['pc01'], kind: 9 }, code: 403 });
+  await tap('action', { body: { devices: ['pc01', 'pc02'], kind: 9 } });
+  assert.equal((await (await desk(one)).json()).tasks[0].kind, 9);
+  assert.deepEqual((await (await desk(two)).json()).tasks, []);
+  await call('/api/station/pulse', { token: one, body: { video: false, management: true, entry: 3, signOutTools: true } });
+  const guest = (await (await call('/api/teacher/desks', { token: teacher })).json()).find(desk => desk.id === 'pc01');
+  assert.equal(guest.entry, 3);
+  assert.equal(guest.student, null);
+  await tap('action', { token: one, body: { devices: ['pc01'], kind: 11 }, code: 403 });
+  await tap('action', { body: { devices: ['pc01'], kind: 11, value: 5 }, code: 400 });
+  await tap('action', { body: { devices: ['pc01', 'pc02'], kind: 11 } });
+  const [signOut] = (await (await desk(one)).json()).tasks;
+  assert.equal(signOut.kind, 11);
+  assert.deepEqual((await (await desk(two)).json()).tasks, []);
+  await desk(one, '/report', { code: 204, body: { id: signOut.id, success: true, message: 'signed out' } });
+  assert.ok((await (await tap('recent')).json()).some(item => item.action === 'SignOut' && item.device === 'pc02' && item.status === 'failed'));
+  await ping(one);
+  assert.equal((await (await tap('web-status')).json()).find(row => row.device === 'pc01').status, 'pending');
+  await call('/api/station/pulse', {
+    token: one, body: { video: false, management: true, webManagement: true, nativeWebPolicy: true,
+      webRevision: createHash('sha256').update('0\n').digest('hex') }
+  });
+  assert.equal((await (await tap('web-status')).json()).find(row => row.device === 'pc01').status, 'open');
+  await ping(one);
+  await call('/api/station/pulse', {
+    token: one, body: { video: false, webManagement: true, webRevision: 'wrong' }, code: 400
+  });
+
+  const base = { web: 0, websites: [], apps: 0, applications: [] };
+  const web = { ...base, web: 1, websites: ['school.example', 'https://docs.example/course?a=1'] };
+  const apps = { ...base, apps: 2, applications: ['example.exe'] };
+  await tap('policy', { code: 204, body: { devices: ['pc01'], settings: web, webOnly: true } });
+  await tap('policy', { code: 204, body: { devices: ['pc01'], settings: apps, appsOnly: true } });
+  const active = ({ web, websites, apps, applications }) => ({ web, websites, apps, applications });
+  assert.deepEqual(active((await (await desk(one)).json()).settings), { ...web, apps: 2, applications: ['example.exe'] });
+  assert.deepEqual(active((await (await desk(two)).json()).settings), base);
+  await tap('policy', { code: 204, body: { devices: ['pc01'], settings: { ...base, web: 2, blockedWebsites: ['blocked.example'] }, webOnly: true } });
+  const blocked = (await (await desk(one)).json()).settings;
+  assert.deepEqual(blocked.websites, ['blocked.example']);
+  assert.deepEqual(blocked.allowedWebsites, web.websites);
+  assert.deepEqual(blocked.blockedApplications, ['example.exe']);
+  await tap('policy', { code: 204, body: { devices: ['pc01'], settings: web, webOnly: true } });
+  const allowed = (await (await desk(one)).json()).settings;
+  assert.deepEqual(allowed.websites, web.websites);
+  assert.deepEqual(allowed.blockedWebsites, ['blocked.example']);
+  await tap('policy', { code: 400, body: { devices: ['pc01'], settings: { ...web, websites: ['file:///C:/'] } } });
+  await tap('policy', { code: 400, body: { devices: ['pc01'], webOnly: true, enabled: true, settings: base } });
+  await call('/api/teacher/tools/policy', { token: one, code: 403 });
+  await tap('policy', { code: 204, body: { devices: ['pc01', 'pc02'], webOnly: true, enabled: false } });
+  assert.deepEqual(active((await (await desk(one)).json()).settings), { ...apps });
+  assert.deepEqual(active((await (await desk(two)).json()).settings), base);
+  const suspended = (await (await tap('policy')).json()).pc01;
+  assert.equal(suspended.webEnabled, false);
+  assert.deepEqual(suspended.allowedWebsites, web.websites);
+  assert.deepEqual(suspended.blockedWebsites, ['blocked.example']);
+  await tap('policy', { code: 204, body: { devices: ['pc01'], settings: suspended, webOnly: true, enabled: true } });
+  await tap('policy', { code: 204, body: { devices: ['pc01'], appsOnly: true, enabled: false } });
+  assert.deepEqual(active((await (await desk(one)).json()).settings), web);
+  const firewallPath = '/api/station/firewall';
+  const webStatus = async () => (await (await tap('web-status')).json()).find(row => row.device === 'pc01').status;
+  assert.equal(await (await call(firewallPath, { token: one })).json(), false);
+  await tap('policy', { code: 204, body: { devices: ['pc01'], webOnly: true, enabled: true, settings: { ...base, web: 3 } } });
+  assert.equal(await (await call(firewallPath, { token: one })).json(), true);
+  assert.equal(await (await call(firewallPath, { token: two })).json(), false);
+  await call(firewallPath, { token: teacher, code: 403 });
+  assert.equal(await webStatus(), 'firewall-pending');
+  await call(firewallPath, { token: one, body: { applied: true, failed: false }, code: 204 });
+  assert.equal(await webStatus(), 'firewall-applied');
+  await tap('policy', { code: 204, body: { devices: ['pc01'], webOnly: true, enabled: false } });
+  assert.equal(await (await call(firewallPath, { token: one })).json(), false);
+  assert.equal(await webStatus(), 'firewall-pending');
+  await call(firewallPath, { token: one, body: { applied: false, failed: false }, code: 204 });
+  await tap('policy', { code: 204, body: { devices: ['pc01'], webOnly: true, enabled: true, settings: web } });
+
+  await tap('action', { body: { devices: ['pc01'], kind: 5, value: 35 } });
+  const [task] = (await (await desk(one)).json()).tasks;
+  assert.equal(task.value, 35);
+  assert.deepEqual((await (await desk(one)).json()).tasks, []);
+  await desk(two, '/report', { code: 400, body: { id: task.id, success: true, message: 'invalid sender' } });
+  await desk(one, '/report', { code: 204, body: { id: task.id, success: true, message: 'Windows accepted' } });
+  const rows = await (await tap('recent')).json();
+  assert.ok(rows.some(row => row.id === task.id && row.status === 'done'));
+  await tap('action', { code: 400, body: { devices: ['pc01'], kind: 0, text: 'file:///C:/Windows/notepad.exe' } });
+  await tap('action', { body: { devices: ['pc01'], kind: 4 }, code: 204 });
+  assert.ok((await (await tap('recent')).json()).some(row => row.action === 'Wake' && row.status === 'failed'));
+
+  const file = Buffer.alloc(2 * 1024 * 1024 + 31, 'classroom synthetic content\r\n');
+  await tap('files?name=lesson.txt&device=pc01', { raw: file });
+  const [delivery] = (await (await desk(one)).json()).tasks;
+  assert.equal(delivery.text, 'lesson.txt');
+  assert.equal(delivery.value, file.length);
+  await desk(two, '/files/' + delivery.id, { code: 404 });
+  const received = Buffer.from(await (await desk(one, '/files/' + delivery.id)).arrayBuffer());
+  assert.deepEqual(received, file);
+  await desk(one, '/report', { code: 204, body: { id: delivery.id, success: true, message: 'file verified' } });
+  await desk(one, '/files/' + delivery.id, { code: 404 });
+
+  const picture = Buffer.from('89504e470d0a1a0a', 'hex');
+  await tap('wallpaper?name=wallpaper.png&device=pc01', { raw: picture, token: one, code: 403 });
+  await tap('wallpaper?name=wallpaper.exe&device=pc01', { raw: picture, code: 400 });
+  await tap('wallpaper?name=wallpaper.png&device=pc01&folder=Desktop', { raw: picture, code: 400 });
+  await tap('wallpaper?name=wallpaper.png&device=pc01&device=pc02', { raw: picture });
+  const [background] = (await (await desk(one)).json()).tasks;
+  assert.equal(background.kind, 10);
+  assert.equal(background.text, 'wallpaper.png');
+  assert.deepEqual((await (await desk(two)).json()).tasks, []);
+  await desk(two, '/files/' + background.id, { code: 404 });
+  assert.deepEqual(Buffer.from(await (await desk(one, '/files/' + background.id)).arrayBuffer()), picture);
+  await desk(one, '/report', { code: 204, body: { id: background.id, success: true, message: 'wallpaper fixture' } });
+  assert.ok((await (await tap('recent')).json()).some(item => item.action === 'SetWallpaper' && item.device === 'pc02' && item.status === 'failed'));
+
+  const waveform = randomAudioFixture();
+  await desk(one, '/audio', { body: waveform, code: 409 });
+  assert.deepEqual(await (await tap('audio/pc01?after=0')).json(), []);
+  assert.equal((await (await desk(one)).json()).listen, true);
+  assert.equal((await (await desk(two)).json()).listen, false);
+  await desk(two, '/audio', { body: waveform, code: 409 });
+  await desk(one, '/audio', { body: waveform, code: 204 });
+  const [frame] = await (await tap('audio/pc01?after=0')).json();
+  assert.equal(frame.data, waveform.data);
+  assert.deepEqual(await (await tap('audio/pc01?after=' + frame.id)).json(), []);
+  await tap('audio/stop', { post: true, code: 204 });
+  await desk(one, '/audio', { body: waveform, code: 409 });
+  await stop();
+  await start();
+  teacher = await login();
+  assert.equal((await viewNotice(two)).id, urgent.id);
+  assert.equal((await statusOf(urgent.id, 'pc01')).stage, 2);
+  await call(noticePath + '/' + urgent.id + '/cancel', { token: teacher, post: true, code: 204 });
+  assert.equal(await viewNotice(two), null);
+  assert.equal((await statusOf(urgent.id, 'pc02')).stage, 5);
+  assert.equal((await statusOf(urgent.id, 'pc01')).stage, 2);
+  const persisted = (await (await tap('policy/pc01')).json());
+  assert.equal(persisted.web, 1);
+  assert.equal(persisted.appsEnabled, false);
+  assert.equal((await (await desk(one)).json()).settings.apps, 0);
+  await tap('policy', { code: 204, body: { devices: ['pc01'], settings: persisted, appsOnly: true, enabled: true } });
+  assert.deepEqual(active((await (await desk(one)).json()).settings), { ...web, apps: 2, applications: ['example.exe'] });
+  const sourcePath = '/api/teacher/student-source';
+  await call(sourcePath, { token: one, code: 403 });
+  assert.equal((await (await call(sourcePath, { token: teacher })).json()).mode, 'legacy');
+  await call(sourcePath + '/api', { token: teacher, code: 400,
+    body: { endpoint: 'http://district.example/lookup', apiKey: 'test-only' } });
+  const configured = (await (await call(sourcePath + '/api', { token: teacher,
+    body: { endpoint: 'https://district.example/lookup', apiKey: 'test-only' } })).json());
+  assert.deepEqual(configured, { mode: 'api', endpoint: 'https://district.example/lookup', hasKey: true, count: 0 });
+  await call(sourcePath + '/api', { token: teacher, code: 400,
+    body: { endpoint: 'https://other.example/lookup' } });
+  await call(sourcePath + '/roster?format=csv', { token: one, code: 403,
+    raw: 'studentCode,prefix,firstName,lastName,classroom\n00042,,Test,Student,6/1\n' });
+  const upload = await call(sourcePath + '/roster?format=csv', { token: teacher,
+    raw: 'studentCode,prefix,firstName,lastName,classroom\n00042,,Test,Student,6/1\n' });
+  assert.equal((await upload.json()).count, 1);
+  const loginFromRoster = await call('/api/station/login', { token: one, body: { studentId: '00042' } });
+  assert.equal((await loginFromRoster.json()).user, '00042');
+  await call('/api/station/login', { token: one, code: 404, body: { studentId: '42' } });
+  console.log('PASS Windows server HTTP: role and station isolation, screen notices and receipts, persistent policies, roster source management and sign-in, wallpaper delivery, 2 MB file, audio lease');
+} finally {
+  await stop();
+  await rm(lab, { recursive: true, force: true });
+}
+
+function randomAudioFixture() {
+  return { id: 0, rate: 48000, channels: 2, data: Buffer.alloc(4800, 80).toString('base64') };
+}

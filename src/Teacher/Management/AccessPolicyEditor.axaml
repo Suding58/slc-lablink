@@ -1,0 +1,252 @@
+<UserControl x:Class="Classroom.Teacher.AccessPolicyEditor" xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:desktop="using:Classroom.Desktop">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="PolicySurface" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="PolicySoft" Color="#F2F6FC"/>
+                    <SolidColorBrush x:Key="PolicyFocus" Color="#83A2F3"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="PolicySurface" Color="#17243B"/>
+                    <SolidColorBrush x:Key="PolicySoft" Color="#1C2D48"/>
+                    <SolidColorBrush x:Key="PolicyFocus" Color="#789BFF"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <UserControl.Styles>
+        <Style Selector="Border.policy-frame">
+            <Setter Property="Background" Value="{DynamicResource PolicySurface}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="14"/>
+        </Style>
+        <Style Selector="Border.policy-frame.soft">
+            <Setter Property="Background" Value="{DynamicResource PolicySoft}"/>
+        </Style>
+        <Style Selector="ListBox.policy-modes > ListBoxItem">
+            <Setter Property="CornerRadius" Value="10"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+            <Setter Property="Padding" Value="9,5"/>
+            <Setter Property="MinHeight" Value="52"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        </Style>
+        <Style Selector="ListBox.policy-modes > ListBoxItem:selected">
+            <Setter Property="BorderBrush" Value="{DynamicResource PolicyFocus}"/>
+            <Setter Property="Background" Value="{DynamicResource LabSelection}"/>
+        </Style>
+        <Style Selector="ListBox.policy-modes > ListBoxItem:disabled">
+            <Setter Property="Opacity" Value="0.82"/>
+        </Style>
+        <Style Selector="ListBox.policy-modes > ListBoxItem:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+        </Style>
+        <Style Selector="ListBoxItem:selected Border.policy-check">
+            <Setter Property="Background" Value="{DynamicResource LabPrimary}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource LabPrimary}"/>
+        </Style>
+        <Style Selector="Border.policy-check desktop|SolarGlyph">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="ListBoxItem:selected Border.policy-check desktop|SolarGlyph">
+            <Setter Property="IsVisible" Value="True"/>
+        </Style>
+        <Style Selector="Button.policy-icon">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource LabPlaceholder}"/>
+            <Setter Property="Padding" Value="5"/>
+            <Setter Property="MinHeight" Value="29"/>
+            <Setter Property="CornerRadius" Value="8"/>
+        </Style>
+        <Style Selector="Button.policy-icon:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource LabSelection}"/>
+        </Style>
+        <Style Selector="Button.policy-icon:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource LabPlaceholder}"/>
+            <Setter Property="Opacity" Value="0.55"/>
+        </Style>
+        <Style Selector="Button.policy-add:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource LabSelection}"/>
+            <Setter Property="Foreground" Value="{DynamicResource LabPlaceholder}"/>
+            <Setter Property="Opacity" Value="0.72"/>
+        </Style>
+        <Style Selector="TextBox.policy-input:disabled /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{DynamicResource LabField}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+        </Style>
+        <Style Selector="Button.policy-result">
+            <Setter Property="Background" Value="{DynamicResource PolicySurface}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="Padding" Value="7,4"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        </Style>
+        <Style Selector="Button.policy-result:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource LabFieldHover}"/>
+        </Style>
+        <Style Selector="Border.policy-entry">
+            <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+            <Setter Property="BorderThickness" Value="0,0,0,1"/>
+            <Setter Property="Padding" Value="1,4"/>
+        </Style>
+        <Style Selector="Border.policy-status">
+            <Setter Property="Background" Value="{DynamicResource LabStationOffline}"/>
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource LabPlaceholder}"/>
+            <Setter Property="CornerRadius" Value="8"/>
+            <Setter Property="Padding" Value="6,3"/>
+        </Style>
+        <Style Selector="Border.policy-status.confirmed">
+            <Setter Property="Background" Value="{DynamicResource ToolMint}"/>
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource ToolMintInk}"/>
+        </Style>
+        <Style Selector="Border.policy-status.attention">
+            <Setter Property="Background" Value="{DynamicResource ToolAmber}"/>
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource ToolAmberInk}"/>
+        </Style>
+    </UserControl.Styles>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="12" Margin="0,0,3,0">
+            <Grid x:Name="PolicyColumns" ColumnDefinitions="*,1.16*" RowDefinitions="Auto,Auto" ColumnSpacing="12" RowSpacing="12">
+                <Border Classes="policy-frame" ClipToBounds="True">
+                    <StackPanel>
+                        <Border Background="{DynamicResource PolicySoft}" BorderBrush="{DynamicResource LabFieldLine}"
+                                BorderThickness="0,0,0,1" Padding="12">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <Border Classes="glyph-tile" VerticalAlignment="Center">
+                                    <desktop:SolarGlyph x:Name="RuleGlyph"/>
+                                </Border>
+                                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="RuleTitle" Classes="section-title" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="RuleCaption" Classes="subtle" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="2" x:Name="RuleSwitch" IsEnabled="False" VerticalAlignment="Center"
+                                    OnContent="เปิด" OffContent="ปิด"/>
+                            </Grid>
+                        </Border>
+                        <StackPanel Margin="12,10,12,12" Spacing="5">
+                            <StackPanel x:Name="DurationPanel" Spacing="4" IsVisible="False">
+                                <TextBlock Classes="field-label" Text="คืนกฎเดิมหลัง"/>
+                                <ComboBox x:Name="WebDuration" HorizontalAlignment="Stretch" AutomationProperties.Name="เวลาหมดอายุของกฎเว็บ"/>
+                            </StackPanel>
+                            <TextBlock Classes="field-label" Text="รูปแบบการเข้าถึง"/>
+                            <ListBox Classes="policy-modes" x:Name="ModeList" SelectionMode="Single">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                            <desktop:SolarGlyph Glyph="{Binding Icon}" Foreground="{DynamicResource LabAccentInk}" VerticalAlignment="Center"/>
+                                            <StackPanel Grid.Column="1">
+                                                <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                                <TextBlock Text="{Binding Hint}" Classes="subtle" TextWrapping="Wrap" FontSize="12"/>
+                                            </StackPanel>
+                                            <Border Grid.Column="2" Classes="policy-check" VerticalAlignment="Center"
+                                                Width="17" Height="17" BorderThickness="1" CornerRadius="9"
+                                                BorderBrush="{DynamicResource LabFieldLine}">
+                                                <Viewbox Width="11" Height="11">
+                                                    <desktop:SolarGlyph Glyph="check" Foreground="White"/>
+                                                </Viewbox>
+                                            </Border>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock x:Name="RuleError" IsVisible="False" TextWrapping="Wrap" FontSize="13"
+                                Foreground="{DynamicResource ToolAmberInk}"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border Classes="policy-frame" x:Name="RuleCatalog" Grid.Column="1" Padding="13">
+                    <StackPanel Spacing="7">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <StackPanel>
+                                <TextBlock Classes="section-title" x:Name="CatalogTitle" TextWrapping="Wrap"/>
+                                <TextBlock Classes="subtle" x:Name="CatalogHint" TextWrapping="Wrap"/>
+                            </StackPanel>
+                            <Border Grid.Column="1" Background="{DynamicResource LabSelection}" x:Name="CountBadge"
+                                CornerRadius="10" Padding="7,3" VerticalAlignment="Top">
+                                <TextBlock x:Name="CatalogCount" FontSize="12" FontWeight="SemiBold"
+                                    Foreground="{DynamicResource LabAccentInk}"/>
+                            </Border>
+                        </Grid>
+                        <StackPanel x:Name="ListEditor" Spacing="6">
+                            <TextBlock x:Name="EntryLabel" Classes="field-label" FontSize="13"/>
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7">
+                                <TextBox x:Name="Entry" Classes="policy-input" Height="39"/>
+                                <Button Grid.Column="1" x:Name="AddEntry" Classes="tool-button primary policy-add" VerticalAlignment="Stretch">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <desktop:SolarGlyph x:Name="EntryGlyph"/>
+                                        <TextBlock x:Name="EntryAction" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                            <TextBox x:Name="Filter" Watermark="ค้นหาในรายการ" Height="37" IsVisible="False"
+                                AutomationProperties.Name="ค้นหาในรายการกฎ"/>
+                            <TextBlock Classes="subtle" x:Name="EmptyEntries" TextWrapping="Wrap"/>
+                            <ItemsControl x:Name="Entries">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Classes="policy-entry">
+                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                                <Border Classes="glyph-tile" Padding="6" VerticalAlignment="Center">
+                                                    <desktop:SolarGlyph Glyph="{Binding Icon}"/>
+                                                </Border>
+                                                <StackPanel Grid.Column="1" VerticalAlignment="Center" ToolTip.Tip="{Binding Value}">
+                                                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                    <TextBlock Text="{Binding Detail}" Classes="subtle" FontSize="12"
+                                                        IsVisible="{Binding HasDetail}" TextTrimming="CharacterEllipsis"/>
+                                                </StackPanel>
+                                                <Button Grid.Column="2" Classes="policy-icon" VerticalAlignment="Center"
+                                                    Click="OnRemoveEntry" IsEnabled="{Binding Editable}"
+                                                    AutomationProperties.Name="{Binding RemoveLabel}" ToolTip.Tip="{Binding RemoveLabel}">
+                                                    <desktop:SolarGlyph Glyph="close-circle"/>
+                                                </Button>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+            </Grid>
+            <Border Classes="policy-frame soft" Padding="12,9,12,12">
+                <StackPanel Spacing="6">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Border Classes="glyph-tile" Padding="5">
+                            <desktop:SolarGlyph Glyph="history"/>
+                        </Border>
+                        <TextBlock Classes="section-title" Text="ผลรายเครื่อง"/>
+                    </StackPanel>
+                    <TextBlock x:Name="ResultsHint" Classes="subtle" TextWrapping="Wrap"/>
+                    <ItemsControl x:Name="DeviceResults">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Classes="policy-result" Margin="0,0,6,5" Width="215" Click="OnDeviceResult"
+                                    AutomationProperties.Name="{Binding Detail}" ToolTip.Tip="{Binding Detail}">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="5">
+                                        <TextBlock Text="{Binding Device}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        <Border Grid.Column="1" Classes="policy-status" Classes.confirmed="{Binding Confirmed}"
+                                            Classes.attention="{Binding Attention}">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <Viewbox Width="15" Height="15"><desktop:SolarGlyph Glyph="{Binding Icon}"/></Viewbox>
+                                                <TextBlock Text="{Binding Caption}" FontSize="12" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock x:Name="ResultDetail" Classes="subtle" TextWrapping="Wrap" IsVisible="False"/>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

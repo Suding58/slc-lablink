@@ -1,0 +1,510 @@
+<UserControl x:Class="Classroom.Teacher.ManagementWindow"
+    xmlns="https://github.com/avaloniaui"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:desktop="using:Classroom.Desktop" xmlns:teacher="using:Classroom.Teacher">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <LinearGradientBrush x:Key="ToolsCard" StartPoint="0%,0%" EndPoint="100%,100%">
+                        <GradientStop Color="#FFFFFFFF" Offset="0"/>
+                        <GradientStop Color="#F4F7FC" Offset="1"/>
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="ToolsInset" Color="#FFFFFF"/>
+                    <SolidColorBrush x:Key="ToolMint" Color="#E1F5F0"/>
+                    <SolidColorBrush x:Key="ToolMintInk" Color="#126750"/>
+                    <SolidColorBrush x:Key="ToolAmber" Color="#FFF1DB"/>
+                    <SolidColorBrush x:Key="ToolAmberInk" Color="#8D4E08"/>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <LinearGradientBrush x:Key="ToolsCard" StartPoint="0%,0%" EndPoint="100%,100%">
+                        <GradientStop Color="#223653" Offset="0"/>
+                        <GradientStop Color="#15243C" Offset="1"/>
+                    </LinearGradientBrush>
+                    <SolidColorBrush x:Key="ToolsInset" Color="#1A2E4B"/>
+                    <SolidColorBrush x:Key="ToolMint" Color="#24534F"/>
+                    <SolidColorBrush x:Key="ToolMintInk" Color="#A4F4D6"/>
+                    <SolidColorBrush x:Key="ToolAmber" Color="#52412E"/>
+                    <SolidColorBrush x:Key="ToolAmberInk" Color="#FFCF97"/>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <UserControl.Styles>
+        <Style Selector="Border.tool-card">
+            <Setter Property="Background" Value="{DynamicResource ToolsCard}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="19"/>
+            <Setter Property="Padding" Value="15"/>
+        </Style>
+        <Style Selector="Border.tool-card.inset">
+            <Setter Property="Background" Value="{DynamicResource ToolsInset}"/>
+            <Setter Property="CornerRadius" Value="14"/>
+            <Setter Property="Padding" Value="14,12"/>
+        </Style>
+        <Style Selector="Border.glyph-tile">
+            <Setter Property="Background" Value="{DynamicResource LabSelection}"/>
+            <Setter Property="CornerRadius" Value="9"/>
+            <Setter Property="Padding" Value="7"/>
+        </Style>
+        <Style Selector="Border.glyph-tile desktop|SolarGlyph">
+            <Setter Property="Foreground" Value="{DynamicResource LabAccentInk}"/>
+        </Style>
+        <Style Selector="Border.glyph-tile.mint">
+            <Setter Property="Background" Value="{DynamicResource ToolMint}"/>
+        </Style>
+        <Style Selector="Border.glyph-tile.mint desktop|SolarGlyph">
+            <Setter Property="Foreground" Value="{DynamicResource ToolMintInk}"/>
+        </Style>
+        <Style Selector="Border.glyph-tile.amber">
+            <Setter Property="Background" Value="{DynamicResource ToolAmber}"/>
+        </Style>
+        <Style Selector="Border.glyph-tile.amber desktop|SolarGlyph">
+            <Setter Property="Foreground" Value="{DynamicResource ToolAmberInk}"/>
+        </Style>
+        <Style Selector="Border.result-tag">
+            <Setter Property="Background" Value="{DynamicResource LabSelection}"/>
+            <Setter Property="Padding" Value="8,3"/>
+            <Setter Property="CornerRadius" Value="7"/>
+            <Setter Property="HorizontalAlignment" Value="Left"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Border.result-tag.success">
+            <Setter Property="Background" Value="{DynamicResource ToolMint}"/>
+        </Style>
+        <Style Selector="Border.result-tag.warning">
+            <Setter Property="Background" Value="{DynamicResource ToolAmber}"/>
+        </Style>
+        <Style Selector="TextBlock.section-title">
+            <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="FontSize" Value="17"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.field-label">
+            <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+        </Style>
+        <Style Selector="TextBlock.subtle">
+            <Setter Property="Foreground" Value="{DynamicResource LabPlaceholder}"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+        <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="8,6"/>
+            <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+        </Style>
+        <Style Selector="ListBox.policy-targets > ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        </Style>
+        <Style Selector="Border.target-check">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="CornerRadius" Value="4"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="Border.target-check desktop|SolarGlyph">
+            <Setter Property="IsVisible" Value="False"/>
+            <Setter Property="Foreground" Value="White"/>
+        </Style>
+        <Style Selector="ListBoxItem:selected Border.target-check">
+            <Setter Property="Background" Value="{DynamicResource LabPrimary}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource LabPrimary}"/>
+        </Style>
+        <Style Selector="ListBoxItem:selected Border.target-check desktop|SolarGlyph">
+            <Setter Property="IsVisible" Value="True"/>
+        </Style>
+        <Style Selector="Button.tool-button">
+            <Setter Property="Background" Value="{DynamicResource LabField}"/>
+            <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="MinHeight" Value="37"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+        </Style>
+        <Style Selector="Button.tool-button desktop|SolarGlyph">
+            <Setter Property="Foreground" Value="{DynamicResource LabAccentInk}"/>
+        </Style>
+        <Style Selector="Button.tool-button:pointerover /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource LabSelection}"/>
+            <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+        </Style>
+        <Style Selector="Button.tool-button:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource LabSelectedHover}"/>
+            <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+        </Style>
+        <Style Selector="Button.tool-button.primary">
+            <Setter Property="Background" Value="{DynamicResource LabPrimary}"/>
+            <Setter Property="Foreground" Value="White"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+        </Style>
+        <Style Selector="Button.tool-button.primary desktop|SolarGlyph">
+            <Setter Property="Foreground" Value="White"/>
+        </Style>
+        <Style Selector="Button.tool-button.primary:pointerover /template/ ContentPresenter, Button.tool-button.primary:pressed /template/ ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource LabPrimaryHover}"/>
+            <Setter Property="Foreground" Value="White"/>
+        </Style>
+        <Style Selector="WrapPanel.actions > Button">
+            <Setter Property="Margin" Value="0,0,7,5"/>
+        </Style>
+        <Style Selector="TabItem.tool-tab">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="{DynamicResource LabPlaceholder}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="CornerRadius" Value="11"/>
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Padding" Value="10,6"/>
+            <Setter Property="Margin" Value="0,0,5,0"/>
+            <Setter Property="MinHeight" Value="38"/>
+        </Style>
+        <Style Selector="TabItem.tool-tab:selected">
+            <Setter Property="Background" Value="{DynamicResource LabSelection}"/>
+            <Setter Property="Foreground" Value="{DynamicResource LabAccentInk}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource LabFieldLine}"/>
+        </Style>
+        <Style Selector="TabItem.tool-tab /template/ Border#PART_SelectedPipe">
+            <Setter Property="Opacity" Value="0"/>
+        </Style>
+        <Style Selector="TabItem.tool-tab:pointerover /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{DynamicResource LabFieldHover}"/>
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource LabInputInk}"/>
+        </Style>
+        <Style Selector="TabItem.tool-tab:selected:pointerover /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{DynamicResource LabSelectedHover}"/>
+            <Setter Property="TextElement.Foreground" Value="{DynamicResource LabAccentInk}"/>
+        </Style>
+        <Style Selector="Slider">
+            <Style.Resources>
+                <SolidColorBrush x:Key="SliderTrackValueFill" Color="#4674DC"/>
+                <SolidColorBrush x:Key="SliderThumbBackground" Color="#4674DC"/>
+            </Style.Resources>
+        </Style>
+        <Style Selector="DataGrid">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="RowHeight" Value="35"/>
+            <Setter Property="GridLinesVisibility" Value="None"/>
+        </Style>
+        <Style Selector="DataGridColumnHeader">
+            <Setter Property="Background" Value="{DynamicResource LabSelection}"/>
+            <Setter Property="Foreground" Value="{DynamicResource LabInputInk}"/>
+            <Setter Property="CornerRadius" Value="0"/>
+        </Style>
+    </UserControl.Styles>
+    <Grid ColumnDefinitions="224,*" RowDefinitions="*,Auto" ColumnSpacing="12" RowSpacing="12">
+        <Border Classes="tool-card">
+            <Grid RowDefinitions="Auto,*" RowSpacing="10">
+                <StackPanel Spacing="9">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Border Classes="glyph-tile"><desktop:SolarGlyph Glyph="devices"/></Border>
+                        <TextBlock Classes="section-title" Text="เครื่องผู้ใช้"/>
+                    </StackPanel>
+                    <TextBlock x:Name="TargetSummary" Classes="subtle" Text="ยังไม่มีเครื่องเชื่อมต่อ" TextWrapping="Wrap"/>
+                    <Button Classes="tool-button" Click="OnSelectAll" x:Name="SelectAllTargets" IsEnabled="False" HorizontalAlignment="Left" AutomationProperties.Name="เลือกทุกเครื่อง">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <desktop:SolarGlyph Glyph="list-check"/>
+                            <TextBlock x:Name="SelectAllLabel" Text="เลือกทุกเครื่อง" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                    <Button Classes="tool-button" Click="OnRenameStation" x:Name="RenameStation" IsEnabled="False" HorizontalAlignment="Left">
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <desktop:SolarGlyph Glyph="notebook"/>
+                            <TextBlock Text="เปลี่ยนชื่อเครื่อง" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+                <ListBox Grid.Row="1" x:Name="Targets" Classes="policy-targets" SelectionMode="Multiple"
+                    SelectionChanged="OnTargetsChanged"
+                    AutomationProperties.Name="เครื่องผู้ใช้ที่เลือก"/>
+            </Grid>
+        </Border>
+        <Border Grid.Column="1" Classes="tool-card">
+            <TabControl x:Name="ToolTabs" SelectionChanged="OnToolsChanged">
+                <TabItem Classes="tool-tab" AutomationProperties.Name="เว็บและแอป">
+                    <TabItem.Header>
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <desktop:SolarGlyph Glyph="shield-check"/>
+                            <TextBlock Text="เว็บและแอป" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </TabItem.Header>
+                    <Grid RowDefinitions="Auto,*" Margin="0,10,0,0" RowSpacing="10">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                            <Border Background="{DynamicResource LabPopup}" BorderBrush="{DynamicResource LabFieldLine}"
+                                BorderThickness="1" CornerRadius="12" Padding="3">
+                                <StackPanel Orientation="Horizontal" Spacing="3">
+                                    <RadioButton Classes="viewer-mode" x:Name="WebAccessTab" GroupName="AccessKind"
+                                        IsChecked="True" IsCheckedChanged="OnAccessKind" AutomationProperties.Name="เว็บไซต์">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <desktop:SolarGlyph Glyph="global"/>
+                                            <TextBlock Text="เว็บไซต์" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </RadioButton>
+                                    <RadioButton Classes="viewer-mode" x:Name="AppAccessTab" GroupName="AccessKind"
+                                        IsCheckedChanged="OnAccessKind" AutomationProperties.Name="แอปพลิเคชัน">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <desktop:SolarGlyph Glyph="widget-2"/>
+                                            <TextBlock Text="แอปพลิเคชัน" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </RadioButton>
+                                </StackPanel>
+                            </Border>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <TextBlock x:Name="AccessCount" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="{DynamicResource LabStationOnlineInk}" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="AccessOnline" Classes="subtle"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Fill="{DynamicResource LabPlaceholder}" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="AccessOffline" Classes="subtle"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Grid>
+                        <teacher:AccessPolicyEditor Grid.Row="1" x:Name="WebAccess"/>
+                        <teacher:AccessPolicyEditor Grid.Row="1" x:Name="AppAccess" IsVisible="False"/>
+                    </Grid>
+                </TabItem>
+                <TabItem Classes="tool-tab" AutomationProperties.Name="เครื่องและเสียง">
+                    <TabItem.Header>
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <desktop:SolarGlyph Glyph="volume"/>
+                            <TextBlock Text="เครื่องและเสียง" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </TabItem.Header>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="DeviceActions" Margin="0,12,0,0" Spacing="12">
+                            <Grid x:Name="PowerCards" ColumnDefinitions="*,*" ColumnSpacing="12" RowSpacing="12">
+                            <Border Classes="tool-card inset">
+                                <StackPanel Spacing="8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Border Classes="glyph-tile mint"><desktop:SolarGlyph Glyph="user-rounded"/></Border>
+                                        <TextBlock Classes="section-title" Text="การเข้าสู่ระบบผู้ใช้"/>
+                                    </StackPanel>
+                                    <WrapPanel Classes="actions">
+                                        <Button Classes="tool-button" Click="OnStudentAccess" Tag="AllowGuest" HorizontalAlignment="Left" AutomationProperties.Name="อนุญาตเข้าโดยไม่ใส่เลขประจำตัว">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="login-2"/>
+                                                <TextBlock Text="เข้าโดยไม่ใส่เลข" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="tool-button" Click="OnStudentAccess" Tag="SignOut" HorizontalAlignment="Left" AutomationProperties.Name="สั่งออกจากระบบ…">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="logout-2"/>
+                                                <TextBlock Text="สั่งออกจากระบบ…" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="PowerCard" Grid.Column="1" Classes="tool-card inset">
+                                <StackPanel Spacing="8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Border Classes="glyph-tile amber"><desktop:SolarGlyph Glyph="power"/></Border>
+                                        <TextBlock Classes="section-title" Text="เปิดหรือปิดเครื่อง"/>
+                                    </StackPanel>
+                                    <WrapPanel Classes="actions">
+                                        <Button Classes="tool-button" Click="OnPower" Tag="Wake" HorizontalAlignment="Left" AutomationProperties.Name="เปิดเครื่อง">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="power"/>
+                                                <TextBlock Text="เปิดเครื่อง" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="tool-button" Click="OnPower" Tag="Shutdown" HorizontalAlignment="Left" AutomationProperties.Name="ปิดเครื่อง">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="monitor-off"/>
+                                                <TextBlock Text="ปิดเครื่อง" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="tool-button" Click="OnPower" Tag="Restart" HorizontalAlignment="Left" AutomationProperties.Name="เริ่มเครื่องใหม่">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="restart"/>
+                                                <TextBlock Text="เริ่มเครื่องใหม่" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                    <TextBlock Classes="subtle" Text="เวลานับถอยหลังก่อนปิดหรือเริ่มเครื่องใหม่" TextWrapping="Wrap"/>
+                                    <UniformGrid Columns="2" ColumnSpacing="10" UseLayoutRounding="False">
+                                        <ComboBox x:Name="PowerDelay" Height="46" CornerRadius="14" HorizontalAlignment="Stretch"
+                                                  VerticalContentAlignment="Center" AutomationProperties.Name="เวลานับถอยหลัง"/>
+                                        <Button x:Name="CancelPowerCountdown" Classes="tool-button" Height="46" CornerRadius="14"
+                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                                Padding="8,0" Click="OnCancelPower"
+                                                ToolTip.Tip="ยกเลิกคำสั่งปิดหรือเริ่มเครื่องใหม่ที่กำลังนับถอยหลัง">
+                                            <TextBlock Text="ยกเลิกคำสั่ง" TextWrapping="Wrap" TextAlignment="Center"/>
+                                        </Button>
+                                    </UniformGrid>
+                                    <TextBlock x:Name="PowerCountdownStatus" Classes="subtle" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </Border>
+                            </Grid>
+                            <Border Classes="tool-card inset">
+                                <StackPanel Spacing="8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Border Classes="glyph-tile mint"><desktop:SolarGlyph Glyph="volume-loud"/></Border>
+                                        <TextBlock Classes="section-title" Text="เสียงเครื่องผู้ใช้"/>
+                                    </StackPanel>
+                                    <WrapPanel Classes="actions">
+                                        <Button Classes="tool-button" Click="OnMute" Tag="0" HorizontalAlignment="Left" AutomationProperties.Name="เปิดเสียง">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="volume"/>
+                                                <TextBlock Text="เปิดเสียง" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="tool-button" Click="OnMute" Tag="1" HorizontalAlignment="Left" AutomationProperties.Name="ปิดเสียง">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="volume-cross"/>
+                                                <TextBlock Text="ปิดเสียง" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="tool-button" Click="OnVolumeStep" Tag="-10" HorizontalAlignment="Left" AutomationProperties.Name="ลด 10%">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="volume-small"/>
+                                                <TextBlock Text="ลด 10%" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="tool-button" Click="OnVolumeStep" Tag="10" HorizontalAlignment="Left" AutomationProperties.Name="เพิ่ม 10%">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="volume-loud"/>
+                                                <TextBlock Text="เพิ่ม 10%" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                    <WrapPanel Classes="actions">
+                                        <Slider x:Name="Volume" Width="150" Minimum="0" Maximum="100" Value="50"
+                                            IsSnapToTickEnabled="True" TickFrequency="1" Margin="0,0,8,0"
+                                            VerticalAlignment="Center" AutomationProperties.Name="ระดับเสียง"/>
+                                        <TextBlock Width="41" Text="{Binding #Volume.Value, StringFormat={}{0:0}%}"
+                                            VerticalAlignment="Center" Classes="field-label"/>
+                                        <Button Classes="tool-button" Click="OnSetVolume" HorizontalAlignment="Left" AutomationProperties.Name="ตั้งระดับเสียง">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="check"/>
+                                                <TextBlock Text="ตั้งระดับเสียง" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                    <WrapPanel Classes="actions">
+                                        <Button Classes="tool-button" Click="OnListen" HorizontalAlignment="Left" AutomationProperties.Name="ฟังเสียงจากเครื่องที่เลือก">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="volume-loud"/>
+                                                <TextBlock Text="ฟังเสียงจากเครื่องที่เลือก" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="tool-button" Click="OnStopListen" HorizontalAlignment="Left" AutomationProperties.Name="หยุดฟัง">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="volume-cross"/>
+                                                <TextBlock Text="หยุดฟัง" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="Listening" Classes="subtle" TextWrapping="Wrap"
+                                        IsVisible="{Binding #Listening.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+                <TabItem Classes="tool-tab" AutomationProperties.Name="ส่งไฟล์และเปิดงาน">
+                    <TabItem.Header>
+                        <StackPanel Orientation="Horizontal" Spacing="7">
+                            <desktop:SolarGlyph Glyph="folder-up"/>
+                            <TextBlock Text="ส่งไฟล์และเปิดงาน" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </TabItem.Header>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="0,12,0,0" Spacing="12">
+                            <Border x:Name="FileActions" Classes="tool-card inset">
+                                <StackPanel Spacing="8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Border Classes="glyph-tile mint"><desktop:SolarGlyph Glyph="folder-up"/></Border>
+                                        <TextBlock Classes="section-title" Text="ส่งไฟล์"/>
+                                    </StackPanel>
+                                    <TextBlock Classes="subtle" Text="เลือกโฟลเดอร์ปลายทางหลังเลือกไฟล์ · สูงสุด 10 MB ต่อไฟล์" TextWrapping="Wrap"/>
+                                    <WrapPanel Classes="actions">
+                                        <Button Classes="tool-button primary" Click="OnSendFile" HorizontalAlignment="Left" AutomationProperties.Name="เลือกไฟล์และส่ง…">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="folder-with-files"/>
+                                                <TextBlock Text="เลือกไฟล์และส่ง…" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="tool-button" Click="OnSetWallpaper" HorizontalAlignment="Left" AutomationProperties.Name="ตั้งพื้นหลัง Desktop…">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="wallpaper"/>
+                                                <TextBlock Text="ตั้งพื้นหลัง Desktop…" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
+                            <Border Classes="tool-card inset">
+                                <StackPanel Spacing="12">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <Border Classes="glyph-tile amber"><desktop:SolarGlyph Glyph="round-arrow-right"/></Border>
+                                            <TextBlock Classes="section-title" Text="เปิดด่วน"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Classes="tool-button primary" AutomationProperties.Name="เพิ่มรายการเปิดด่วน" Content="＋ เพิ่มรายการ">
+                                            <Button.Flyout>
+                                                <MenuFlyout>
+                                                    <MenuItem Header="เพิ่มโปรแกรม" Click="OnAddQuickProgram">
+                                                        <MenuItem.Icon><desktop:SolarGlyph Glyph="widget-2"/></MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <MenuItem Header="เพิ่มเว็บไซต์" Click="OnAddQuickWeb">
+                                                        <MenuItem.Icon><desktop:SolarGlyph Glyph="global"/></MenuItem.Icon>
+                                                    </MenuItem>
+                                                </MenuFlyout>
+                                            </Button.Flyout>
+                                        </Button>
+                                    </Grid>
+                                    <TextBlock x:Name="QuickLaunchEmpty" Classes="subtle" Text="เพิ่มเว็บหรือโปรแกรมที่ใช้บ่อย แล้วกดเปิดให้เครื่องที่เลือก" TextWrapping="Wrap"/>
+                                    <WrapPanel x:Name="QuickLaunchItems" Classes="actions"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </TabItem>
+            </TabControl>
+        </Border>
+        <Border Grid.Row="1" Grid.ColumnSpan="2" Classes="tool-card" Padding="12,8" x:Name="CommandResults" IsVisible="False">
+            <StackPanel Spacing="6">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Border Classes="glyph-tile"><desktop:SolarGlyph Glyph="history"/></Border>
+                        <TextBlock Classes="section-title" Text="ผลคำสั่งรายเครื่อง"/>
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" x:Name="Feedback" Classes="subtle" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <TextBlock x:Name="ResultSummary" Classes="subtle" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    <CheckBox Grid.Column="1" x:Name="LatestResultsOnly" IsChecked="True" IsVisible="False"
+                        Content="เฉพาะคำสั่งล่าสุด" VerticalAlignment="Center"/>
+                </Grid>
+                <TextBlock x:Name="EmptyResults" Text="ยังไม่มีคำสั่งล่าสุด" Classes="subtle" Margin="3,0,0,1"/>
+                <DataGrid x:Name="Results" MaxHeight="150" IsVisible="False"
+                    IsReadOnly="True" AutoGenerateColumns="False" HeadersVisibility="Column">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="เวลา" Binding="{Binding Time}" Width="98"/>
+                        <DataGridTextColumn Header="เครื่อง" Binding="{Binding Device}" Width="116"/>
+                        <DataGridTextColumn Header="คำสั่ง" Binding="{Binding Action}" Width="132"/>
+                        <DataGridTemplateColumn Header="สถานะ" Width="160">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <Border Classes="result-tag" Classes.success="{Binding Success}" Classes.warning="{Binding Warning}" Margin="5,0">
+                                        <TextBlock Text="{Binding Status}" FontSize="13"/>
+                                    </Border>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="รายละเอียด" Binding="{Binding Detail}" Width="*"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

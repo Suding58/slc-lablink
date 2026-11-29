@@ -1,0 +1,27 @@
+<Solution>
+  <Folder Name="/Applications/">
+    <Project Path="src/Teacher/Classroom.Teacher.csproj" />
+    <Project Path="src/Student/Classroom.Student.csproj" />
+  </Folder>
+  <Folder Name="/Services/">
+    <Project Path="src/Server/Classroom.Server.csproj" />
+    <Project Path="src/StudentGuard/Classroom.StudentGuard.csproj" />
+    <Project Path="src/WebFirewall/Classroom.WebFirewall.csproj" />
+  </Folder>
+  <Folder Name="/Shared/">
+    <Project Path="src/Client/Classroom.Client.csproj" />
+    <Project Path="src/Desktop/Classroom.DesktopUi.csproj" />
+  </Folder>
+  <Folder Name="/Installer/">
+    <Project Path="src/UnifiedSetup/Classroom.Setup.csproj" />
+  </Folder>
+  <Folder Name="/Compatibility/">
+    <Project Path="src/StudentSetup/Classroom.StudentSetup.csproj" />
+  </Folder>
+  <Folder Name="/Tests/">
+    <Project Path="tests/OutboxSmoke/OutboxSmoke.csproj" />
+    <Project Path="tests/StudentDirectorySmoke/StudentDirectorySmoke.csproj" />
+    <Project Path="tests/TeacherHostSmoke/TeacherHostSmoke.csproj" />
+    <Project Path="tests/WhipRelaySmoke/WhipRelaySmoke.csproj" />
+  </Folder>
+</Solution>

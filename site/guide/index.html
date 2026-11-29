@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="คู่มือ SLC LabLink 1.0.0 สำหรับการติดตั้ง จับคู่เครื่อง ดูภาพสด จัดการห้อง และแก้ปัญหาการเชื่อมต่อ">
+  <meta name="theme-color" content="#080f20">
+  <title>คู่มือการใช้งาน | SLC LabLink</title>
+  <link rel="icon" href="/assets/SLC-LabLink-Title.png">
+  <link rel="stylesheet" href="/src/site.css">
+  <script type="module" src="/src/site.js"></script>
+</head>
+<body class="guide-page">
+  <a class="skip" href="#main">ข้ามไปเนื้อหา</a>
+  <header class="site-header"><div class="wrap bar">
+    <a class="brand" href="/" aria-label="SLC LabLink หน้าแรก"><img src="/assets/SLC-LabLink-Title.png" width="36" height="36" alt=""> SLC <span>LabLink</span></a>
+    <nav aria-label="เมนูหลัก"><a href="/">หน้าแรก</a><a href="/#features">ฟีเจอร์</a><a href="/#start">เริ่มใช้งาน</a><a href="/#download">ดาวน์โหลด</a><a class="nav-guide" href="/guide/" aria-current="page">คู่มือการใช้งาน</a></nav>
+  </div></header>
+  <main id="main" class="wrap guide">
+    <div class="guide-layout">
+      <aside class="toc" aria-label="แถบคู่มือ" data-guide-sidebar>
+        <button class="toc-toggle" type="button" aria-expanded="false" aria-controls="guide-sidebar-panel" hidden data-toc-toggle>
+          <span class="toc-toggle-caption"><strong>สารบัญ</strong><span data-active-topic></span></span>
+          <span class="toc-chevron" aria-hidden="true"></span>
+        </button>
+        <div class="toc-card" id="guide-sidebar-panel">
+          <h2>สารบัญคู่มือ</h2>
+          <div class="guide-search" hidden data-guide-search>
+            <label for="guide-query">ค้นหาในคู่มือ</label>
+            <input id="guide-query" type="search" placeholder="เช่น จับคู่ หรืออัปเดต" autocomplete="off" aria-controls="guide-articles">
+            <p id="guide-results" role="status"></p>
+          </div>
+          <nav class="toc-links" aria-label="สารบัญคู่มือ" tabindex="-1">
+            <a href="#install">ติดตั้งโปรแกรม</a>
+            <a href="#pairing">จับคู่และจัดการชื่อเครื่อง</a>
+            <a href="#station">ใช้งานที่เครื่องผู้ใช้</a>
+            <a href="#live">ภาพสดและการแชร์จอ</a>
+            <a href="#devices">จัดการเครื่อง</a>
+            <a href="#room">เครื่องมือห้อง</a>
+            <a href="#messages">ข้อความและประกาศ</a>
+            <a href="#history">ประวัติและ Log</a>
+            <a href="#directory">แหล่งข้อมูลนักเรียน</a>
+            <a href="#maintenance">อัปเดตและแก้ปัญหา</a>
+          </nav>
+          <div class="toc-resources">
+            <a href="/#download">ดาวน์โหลด</a>
+            <a class="github" href="/#source"><img src="/assets/github.svg" width="16" height="16" alt="">ซอร์สโค้ด</a>
+          </div>
+        </div>
+      </aside>
+      <div class="guide-reading">
+        <header class="guide-heading">
+          <p class="eyebrow flex items-center gap-2"><span class="live-dot"></span> คู่มือภาษาไทย <span class="eyebrow-separator"></span> v1.0.0</p>
+          <h1>คู่มือการใช้งาน</h1>
+          <p>ตั้งค่าห้องครั้งแรก จับคู่เครื่อง และจัดการห้องคอมพิวเตอร์ผ่าน LAN ภาพประกอบใช้ข้อมูลทดสอบ คลิกภาพเพื่อดูขนาดเต็ม</p>
+        </header>
+        <article class="guide-content" id="guide-articles">
+        <p class="guide-empty" data-guide-empty hidden>ไม่พบหัวข้อที่ตรงกับคำค้น ลองใช้คำที่สั้นลง เช่น จับคู่ หรือ แชร์จอ</p>
+        <section id="install">
+          <h2>ติดตั้งโปรแกรม</h2>
+          <p>ใช้ Windows x64 ที่มี Microsoft Edge WebView2 Runtime และเชื่อมต่อผ่าน LAN ตัวติดตั้งรวมส่วนประกอบของโปรแกรมและจะแสดงผลตรวจความพร้อมก่อนตั้งค่า</p>
+          <ol>
+            <li>เปิดตัวติดตั้งด้วยบัญชี Windows ที่ได้รับอนุญาต แล้วเลือก <strong>ผู้ดูแล</strong> หรือ <strong>ผู้ใช้</strong></li>
+            <li><strong>ผู้ดูแล</strong> ตั้งชื่อห้องและบัญชีผู้ดูแล เก็บรหัสกู้คืนไว้กับผู้รับผิดชอบห้อง เลือกสร้างทางลัดบนเดสก์ท็อปได้</li>
+            <li><strong>ผู้ใช้</strong> กรอกชื่อห้องให้ตรงกับเครื่องผู้ดูแล ตั้งค่าประจำเครื่องตามหน้าในตัวติดตั้ง แล้วตรวจสรุปก่อนกดติดตั้ง</li>
+            <li>ติดตามแถบความคืบหน้าและหน้าต่าง Log หากระบบแจ้งว่าขั้นตอนใช้เวลานาน โปรแกรมผู้ใช้จะเริ่มทำงานเมื่อการติดตั้งเสร็จ</li>
+          </ol>
+          <figure><a href="/assets/setup.png"><img src="/assets/setup.png" width="1024" height="720" alt="ตัวติดตั้ง v1.0.0 หน้าเลือกบทบาทผู้ดูแลหรือผู้ใช้" loading="lazy"></a><figcaption>เลือกบทบาทของเครื่องจากตัวติดตั้งไฟล์เดียว</figcaption></figure>
+        </section>
+        <section id="pairing">
+          <h2>จับคู่และจัดการชื่อเครื่อง</h2>
+          <ol>
+            <li>ตั้งชื่อห้องเดียวกันทั้งสองฝั่ง เครื่องผู้ใช้ติดตั้งได้แม้เครื่องผู้ดูแลยังปิดอยู่</li>
+            <li>เปิดโปรแกรมผู้ดูแล เมื่อเครื่องผู้ใช้พบห้องจึงส่งคำขอขึ้นมา ผู้ดูแลตรวจชื่อเครื่องแล้วกด <strong>ยอมรับ</strong> หรือ <strong>ปฏิเสธ</strong></li>
+            <li>เปิด <strong>ตั้งค่า → เครื่องที่จับคู่แล้ว</strong> เพื่อแก้ชื่อแสดงผลหรือยกเลิกการจับคู่เมื่อเปลี่ยนเครื่อง เครื่องที่ยกเลิกจะออกจากรายการของห้อง</li>
+          </ol>
+          <p>หากหาไม่เจอ ให้ตรวจชื่อห้องและการเชื่อมต่อ LAN รวมถึงการแยกเครือข่ายระหว่างเครื่อง เช่น เครือข่ายสำหรับแขก</p>
+        </section>
+        <section id="station">
+          <h2>ใช้งานที่เครื่องผู้ใช้</h2>
+          <p>กรอกเลขประจำตัวแล้วเลือก <strong>เริ่มใช้งาน</strong> เลขนี้ผูกกิจกรรมกับผู้ใช้ปัจจุบัน เมื่อออกจากระบบ โปรแกรมจะกลับไปหน้าใส่เลข และเครื่องยังเชื่อมต่อกับห้องได้</p>
+          <ul><li>ใช้หน้าต่างข้อความเพื่อส่งข้อความหรือขอความช่วยเหลือจากผู้ดูแล</li><li>เปิดไฟล์ที่ได้รับจากโฟลเดอร์รับไฟล์ หากผู้ดูแลเลือกปลายทางอื่นให้เปิดตำแหน่งที่ระบุไว้</li><li>ผู้ดูแลเครื่องใช้ <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>F11</kbd> เปิดการตั้งค่าประจำเครื่องตามสิทธิ์ที่ตั้งไว้</li></ul>
+          <figure><a href="/assets/student.png"><img src="/assets/student.png" width="1100" height="680" alt="หน้าลงชื่อเข้าใช้ด้วยเลขประจำตัวที่เครื่องผู้ใช้ PC01" loading="lazy"></a><figcaption>หน้าเข้าสู่ระบบที่เครื่องผู้ใช้</figcaption></figure>
+        </section>
+        <section id="live">
+          <h2>ภาพสดและการแชร์จอ</h2>
+          <ul>
+            <li>เปิด <strong>ภาพสด</strong> เพื่อดูเครื่องที่จับคู่แล้ว เครื่องออฟไลน์ยังแสดงในรายการ เลือกการเรียงและปรับขนาดกริดได้</li>
+            <li>ดับเบิลคลิกภาพหรือเลือก <strong>ขยายจอ</strong> หน้าต่างเริ่มในโหมดดูอย่างเดียว เลือกควบคุมเครื่องเมื่อจำเป็น พร้อมปุ่มเสียงและตัวเลือกขนาดภาพในหน้าต่าง</li>
+            <li>เมื่อเลือก <strong>ส่งจอผู้ดูแล</strong> ให้เลือกจอหรือหน้าต่างต้นทาง และเลือกว่าเครื่องผู้ใช้จะแสดงแบบเต็มจอหรือแบบหน้าต่าง กดหยุดส่งเมื่อเสร็จ</li>
+            <li>คลิกขวาที่ภาพเพื่อเปิดคำสั่งของเครื่องนั้น ตรวจสถานะออนไลน์ก่อนเริ่มสั่งงาน</li>
+          </ul>
+          <figure><a href="/assets/live.png"><img src="/assets/live.png" width="1240" height="780" alt="หน้าแสดงภาพสดพร้อมรายการเครื่องและแถบจัดเรียง" loading="lazy"></a><figcaption>หน้าภาพสดจากโปรแกรมจริงในสภาพแวดล้อมทดสอบ</figcaption></figure>
+        </section>
+        <section id="devices">
+          <h2>จัดการเครื่อง</h2>
+          <p>เลือกเครื่องจากรายการด้านซ้ายก่อนใช้คำสั่ง แล้วดูตาราง <strong>ผลคำสั่งรายเครื่อง</strong> ด้านล่าง</p>
+          <dl class="definitions">
+            <dt>เว็บและแอป</dt><dd>เลือกอนุญาตเฉพาะรายการ บล็อกเฉพาะรายการ หรือบล็อกทั้งหมด แล้วเปิดสวิตช์กฎ แยกการตั้งค่าเว็บไซต์และแอป ทดสอบกับเบราว์เซอร์ที่ใช้จริงในห้อง</dd>
+            <dt>เครื่องและเสียง</dt><dd>เปิดเครื่องเมื่อรองรับ Wake-on-LAN ปิดหรือรีสตาร์ตพร้อมเวลานับถอยหลังและยกเลิกได้ ปิดเสียง เปิดเสียง ปรับระดับหรือฟังเสียงจากเครื่องที่รองรับ</dd>
+            <dt>ส่งไฟล์และเปิดงาน</dt><dd>ส่งไฟล์พร้อมตำแหน่งปลายทาง ตั้งพื้นหลัง Desktop และเพิ่มเว็บไซต์หรือโปรแกรมไว้ในรายการเปิดด่วน</dd>
+            <dt>ล็อกเครื่อง</dt><dd>เลือกล็อกหน้าจอ เมาส์ หรือคีย์บอร์ดตามงาน แล้วเตรียมปลดล็อกจากฝั่งผู้ดูแลเมื่อเสร็จ</dd>
+          </dl>
+          <figure><a href="/assets/manage.png"><img src="/assets/manage.png" width="1240" height="780" alt="หน้าจัดการเครื่อง พร้อมแถบเว็บและแอป เครื่องและเสียง และส่งไฟล์" loading="lazy"></a><figcaption>เลือกเครื่องและตรวจผลของแต่ละเครื่องหลังส่งคำสั่ง</figcaption></figure>
+        </section>
+        <section id="room">
+          <h2>เครื่องมือห้อง</h2>
+          <ol>
+            <li>เปิด <strong>แผนผังห้อง → แก้ไขแผนผัง</strong> ปรับจำนวนแถว คอลัมน์ และกำหนดด้านหน้าห้อง</li>
+            <li>ลากเครื่องไปที่โต๊ะจริง เว้นทางเดินได้ และวางเครื่องผู้ดูแลในช่องว่างหรือแยกไว้ด้านใดด้านหนึ่ง</li>
+            <li>เลือกแนวจัดกลุ่มตามแถว ตามคอลัมน์ หรือทั้งสองแนว แล้วบันทึก</li>
+          </ol>
+          <p>สีโต๊ะช่วยแยกช่องว่าง เครื่องออนไลน์พร้อมใช้ เครื่องมีผู้ใช้ เครื่องออฟไลน์ โต๊ะผู้ดูแล และเครื่องรอซ่อม ชี้ที่กรอบเพื่อดูหมายเหตุเต็ม เปิดแท็บรับไฟล์และคิวขอความช่วยเหลือเพื่อจัดงานของห้อง</p>
+          <figure><a href="/assets/map.png"><img src="/assets/map.png" width="1240" height="780" alt="แผนผังห้องแสดงสถานะโต๊ะและเครื่องผู้ดูแลแยกจากกริด" loading="lazy"></a><figcaption>เลือกเครื่องเป็นรายเครื่อง หรือเลือกจากปุ่มตามแถวและคอลัมน์</figcaption></figure>
+        </section>
+        <section id="messages">
+          <h2>ข้อความและประกาศ</h2>
+          <p>เลือกเครื่องด้านซ้ายของหน้า <strong>ข้อความ</strong> เพื่ออ่านรายการสนทนาและส่งข้อความตอบกลับ หากต้องการให้ข้อความเด่นบนจอ ให้เลือกส่งข้อความขึ้นหน้าจอแล้วเลือกเครื่องและประเภท</p>
+          <dl class="definitions"><dt>ประกาศ</dt><dd>แจ้งข้อมูลให้เครื่องที่เลือก</dd><dt>เตือน</dt><dd>แจ้งสิ่งที่ควรระวังหรือแก้ไข</dd><dt>สิ่งที่ต้องทำ</dt><dd>ส่งคำขอให้ผู้ใช้ทำงานและกดรับทราบ</dd><dt>เร่งด่วน</dt><dd>แสดงเด่นบนจอและรอให้ผู้ใช้กดรับทราบ ตรวจผลได้ที่ผู้ดูแล</dd></dl>
+          <figure><a href="/assets/chat.png"><img src="/assets/chat.png" width="1240" height="780" alt="หน้าแชทแยกรายการเครื่องและพื้นที่อ่านข้อความ" loading="lazy"></a><figcaption>แชทกับเครื่องที่เลือก และส่งประกาศบนหน้าจอจากเมนูข้อความ</figcaption></figure>
+        </section>
+        <section id="history">
+          <h2>ประวัติการใช้งานและ Log</h2>
+          <p>กรองประวัติตามเครื่อง เลขประจำตัว เหตุการณ์ และช่วงเวลา ประวัติใหม่ครอบคลุมเวลาเข้า–ออกและการใช้แอป รุ่นนี้ยังอ่านประวัติเบราว์เซอร์เดิมที่อยู่ในห้องได้ หากต้องตรวจข้อผิดพลาดให้ใช้ปุ่ม <strong>เปิดโฟลเดอร์ Log</strong> ในหน้าเกี่ยวกับ</p>
+          <figure><a href="/assets/history.png"><img src="/assets/history.png" width="1240" height="780" alt="หน้าประวัติการใช้งานพร้อมแถบกรองและตารางเหตุการณ์" loading="lazy"></a><figcaption>ใช้ตัวกรองเพื่อหาช่วงเวลาและเครื่องที่ต้องการตรวจ</figcaption></figure>
+        </section>
+        <section id="directory">
+          <h2>ตั้งค่าแหล่งข้อมูลนักเรียน</h2>
+          <p>เปิด <strong>ตั้งค่า → แหล่งข้อมูลนักเรียน</strong> เพื่อเลือก API ผ่าน HTTPS หรือดาวน์โหลดเทมเพลต CSV แล้วนำเข้า CSV, JSON หรือ SQLite ในรูปแบบที่รองรับ</p>
+          <table><thead><tr><th scope="col">ฟิลด์</th><th scope="col">ความหมาย</th></tr></thead><tbody>
+            <tr><td><code>studentCode</code></td><td>เลขประจำตัวแบบข้อความ เพื่อเก็บเลขศูนย์นำหน้า</td></tr>
+            <tr><td><code>prefix</code></td><td>คำนำหน้า เว้นว่างได้</td></tr><tr><td><code>firstName</code></td><td>ชื่อ</td></tr>
+            <tr><td><code>lastName</code></td><td>นามสกุล</td></tr><tr><td><code>classroom</code></td><td>ห้องเรียน เว้นว่างได้</td></tr>
+          </tbody></table>
+          <p>API รับคำขอ GET พร้อมพารามิเตอร์ <code>studentCode</code> และส่งคืน JSON ตามฟิลด์ข้างต้น ใช้ Bearer API Key จากฝั่งผู้ดูแล และตอบ 404 เมื่อไม่พบข้อมูล เก็บคีย์และทะเบียนไว้ในเครื่องผู้ดูแล</p>
+          <figure><a href="/assets/settings.png"><img src="/assets/settings.png" width="1240" height="905" alt="หน้าตั้งค่าผู้ดูแลพร้อมปุ่มแหล่งข้อมูลนักเรียน การจับคู่ และส่วนเกี่ยวกับ" loading="lazy"></a><figcaption>เปิดแหล่งข้อมูลนักเรียนจากหน้าตั้งค่า ส่วนเกี่ยวกับมีปุ่ม GitHub และเปิดโฟลเดอร์ Log</figcaption></figure>
+        </section>
+        <section id="maintenance">
+          <h2>อัปเดต ซ่อมแซม และแก้ปัญหา</h2>
+          <dl class="definitions">
+            <dt>อัปเดตผ่าน LAN</dt><dd>ใช้ตัวติดตั้งที่เครื่องผู้ดูแลเผยแพร่แพ็กเกจ แล้วเลือกอัปเดตตามบทบาทบนเครื่องที่ติดตั้งและจับคู่แล้ว</dd>
+            <dt>ซ่อมการติดตั้ง</dt><dd>เลือกซ่อมแซมจากตัวติดตั้งเพื่อแทนไฟล์โปรแกรมโดยเก็บการตั้งค่าของเครื่อง</dd>
+            <dt>ภาพสดค้างหรือจอไม่ขึ้น</dt><dd>เช็กสถานะเครื่องและการเชื่อมต่อก่อน จากนั้นเปิดภาพใหม่ ตรวจว่า Windows ใช้ไดรเวอร์จอที่รองรับการจับภาพและ MediaMTX เริ่มทำงานที่เครื่องผู้ดูแล</dd>
+            <dt>เลขประจำตัวไม่พบ</dt><dd>ตรวจแหล่งทะเบียนและการเชื่อมต่อ API บนเครื่องผู้ดูแล รวมถึงเลขศูนย์นำหน้าเมื่อใช้ไฟล์นำเข้า</dd>
+            <dt>กู้บัญชีผู้ดูแล</dt><dd>เลือก ลืมรหัสผ่าน ที่หน้าเข้าสู่ระบบ และใช้รหัสกู้คืนที่จัดเก็บตอนตั้งค่าบัญชี</dd>
+          </dl>
+        </section>
+        </article>
+      </div>
+    </div>
+  </main>
+  <footer class="site-footer"><div class="wrap bar"><span>SLC LabLink · SAMSUDIN MAMA</span><a class="github" href="https://github.com/Suding58"><img src="/assets/github.svg" width="20" height="20" alt="">GitHub · Suding58</a></div></footer>
+</body>
+</html>

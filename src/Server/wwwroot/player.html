@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="th">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'">
+<title>ภาพสดห้องเรียน</title>
+<link rel="stylesheet" href="player.css">
+<main>
+  <section id="focus" hidden aria-label="ภาพที่เลือก"></section>
+  <section id="grid" aria-label="ภาพสด"></section>
+  <div id="empty" role="status">
+    <span id="emptyIcon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+        <rect x="3" y="4" width="18" height="12" rx="2.5"></rect>
+        <path d="M9 20h6m-3-4v4" stroke-linecap="round"></path>
+      </svg>
+    </span>
+    <strong id="emptyTitle">ยังไม่มีเครื่องผู้ใช้เชื่อมต่อ</strong>
+    <small id="emptyHint">เมื่อเครื่องผู้ใช้เชื่อมต่อกับเซิร์ฟเวอร์ เครื่องจะแสดงที่นี่</small>
+  </div>
+</main>
+<div id="tileMenu" class="tile-menu" role="group" aria-labelledby="tileMenuTitle" hidden>
+  <strong>
+    <svg class="menu-icon" aria-hidden="true" focusable="false"><use href="player-menu-icons.svg#monitor"></use></svg>
+    <span id="tileMenuTitle"></span>
+  </strong>
+  <button type="button" data-action="manage">
+    <svg class="menu-icon" aria-hidden="true" focusable="false"><use href="player-menu-icons.svg#settings-minimalistic"></use></svg>
+    <span>จัดการเครื่องนี้</span>
+  </button>
+  <button type="button" data-action="rename">
+    <svg class="menu-icon" aria-hidden="true" focusable="false"><use href="player-menu-icons.svg#monitor"></use></svg>
+    <span>เปลี่ยนชื่อเครื่อง</span>
+  </button>
+  <button type="button" data-action="open">
+    <svg class="menu-icon" aria-hidden="true" focusable="false"><use href="player-menu-icons.svg#full-screen"></use></svg>
+    <span>ขยายจอ</span>
+  </button>
+</div>
+<script src="player.js" defer></script>
+</html>

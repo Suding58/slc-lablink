@@ -1,0 +1,28 @@
+logLevel: warn
+readTimeout: 10s
+writeTimeout: 10s
+writeQueueSize: 128
+authMethod: http
+authHTTPAddress: http://127.0.0.1:5079/internal/media-auth
+authHTTPExclude: []
+api: false
+metrics: false
+pprof: false
+playback: false
+rtsp: false
+rtmp: false
+hls: false
+srt: false
+moq: false
+webrtc: true
+webrtcAddress: 127.0.0.1:8889
+webrtcLocalUDPAddress: 127.0.0.1:8189
+webrtcLocalTCPAddress: ""
+webrtcIPsFromInterfaces: false
+webrtcAdditionalHosts: ["127.0.0.1"]
+pathDefaults:
+  source: publisher
+  overridePublisher: false
+  record: false
+paths:
+  "~^(teacher|desk-pc[0-9]{2})$":

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="SLC LabLink ระบบจัดการห้องคอมพิวเตอร์บน Windows ผ่าน LAN ดูภาพสด แชร์หน้าจอ และจัดการเครื่องจากจุดเดียว">
+  <meta name="theme-color" content="#080f20">
+  <title>SLC LabLink | ระบบจัดการห้องคอมพิวเตอร์</title>
+  <link rel="icon" href="/assets/SLC-LabLink-Title.png">
+  <link rel="stylesheet" href="/src/site.css">
+  <script type="module" src="/src/site.js"></script>
+</head>
+<body class="landing">
+  <a class="skip" href="#main">ข้ามไปเนื้อหา</a>
+  <header class="site-header">
+    <div class="wrap bar">
+      <a class="brand" href="/" aria-label="SLC LabLink หน้าแรก"><img src="/assets/SLC-LabLink-Title.png" width="36" height="36" alt=""> SLC <span>LabLink</span></a>
+      <nav aria-label="เมนูหลัก"><a class="nav-current" href="/">หน้าแรก</a><a href="#features">ฟีเจอร์</a><a href="#start">เริ่มใช้งาน</a><a href="#download">ดาวน์โหลด</a><a class="nav-guide" href="/guide/">คู่มือการใช้งาน</a></nav>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero overflow-hidden">
+      <div class="hero-grid" aria-hidden="true"></div>
+      <div class="hero-aura" aria-hidden="true"></div>
+      <canvas class="hero-particles" data-hero-particles aria-hidden="true"></canvas>
+      <div class="wrap hero-inner relative z-10 flex flex-col items-center text-center">
+        <div class="network" aria-hidden="true">
+          <div class="network-host"><img src="/assets/SLC-LabLink-Title.png" width="66" height="66" alt=""></div>
+          <div class="network-trunk"></div>
+          <div class="network-branches">
+            <span><i></i></span><span><i></i></span><span><i></i></span>
+          </div>
+        </div>
+        <p class="eyebrow flex items-center justify-center gap-2"><span class="live-dot"></span> Windows x64 <span class="eyebrow-separator"></span> LAN <span class="eyebrow-separator"></span> v1.0.0</p>
+        <h1 class="hero-title">จัดการห้องคอมพิวเตอร์ <span>จากจุดเดียว</span></h1>
+        <p class="hero-description">ดูจอ แชร์ภาพ และจัดการเครื่องผู้ใช้ผ่าน LAN<br class="hidden sm:block"> ตั้งแต่จับคู่เครื่องไปจนถึงติดตามผลคำสั่งรายเครื่อง</p>
+        <div class="actions flex flex-wrap justify-center gap-3">
+          <a class="button primary" href="#features">สำรวจโปรแกรม</a>
+          <a class="button secondary" href="#download">ดาวน์โหลด</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap section" id="features">
+      <div class="section-title max-w-2xl" data-reveal>
+        <p class="kicker">สำรวจหน้าจอจริง</p>
+        <h2>เครื่องมือที่ใช้ในห้องจริง</h2>
+        <p>เลือกฟีเจอร์เพื่อดูตัวอย่างหน้าจอและวิธีใช้งานในคู่มือ</p>
+      </div>
+      <div class="tour grid gap-4 lg:grid-cols-[minmax(15rem,.38fr)_minmax(0,1fr)]" data-reveal data-tour>
+        <div class="tour-tabs grid content-start gap-2" role="tablist" aria-label="ฟีเจอร์ของโปรแกรม" aria-orientation="vertical">
+          <button class="tour-tab" id="tab-map" role="tab" aria-selected="true" aria-controls="tour-panel" type="button" data-image="map" data-target="room" data-caption="วางเครื่องตามโต๊ะจริง แยกสถานะด้วยสี แล้วเลือกกลุ่มทั้งแถวหรือคอลัมน์">
+            <span class="tour-symbol mint" aria-hidden="true">▦</span><span><strong>แผนผังห้อง</strong><small>จัดตำแหน่งโต๊ะและเลือกกลุ่มเครื่อง</small></span>
+          </button>
+          <button class="tour-tab" id="tab-live" role="tab" aria-selected="false" aria-controls="tour-panel" type="button" data-image="live" data-target="live" data-caption="เลือกดูภาพสด ขยายจอ หรือส่งจอผู้ดูแลเป็นหน้าต่างหรือเต็มจอ">
+            <span class="tour-symbol" aria-hidden="true">◉</span><span><strong>ภาพสดและแชร์จอ</strong><small>ดูจอ ขยายภาพ และแชร์หน้าจอ</small></span>
+          </button>
+          <button class="tour-tab" id="tab-manage" role="tab" aria-selected="false" aria-controls="tour-panel" type="button" data-image="manage" data-target="devices" data-caption="จัดการเว็บ แอป เสียง และไฟล์ พร้อมติดตามผลคำสั่งรายเครื่อง">
+            <span class="tour-symbol lavender" aria-hidden="true">≛</span><span><strong>จัดการเครื่อง</strong><small>ตั้งกฎและตรวจผลรายเครื่อง</small></span>
+          </button>
+          <button class="tour-tab" id="tab-chat" role="tab" aria-selected="false" aria-controls="tour-panel" type="button" data-image="chat" data-target="messages" data-caption="แชทรายเครื่อง ส่งประกาศ และตรวจว่าเครื่องใดรับทราบข้อความเร่งด่วนแล้ว">
+            <span class="tour-symbol peach" aria-hidden="true">⋯</span><span><strong>ข้อความและประกาศ</strong><small>สื่อสารกับเครื่องที่เลือก</small></span>
+          </button>
+        </div>
+        <div id="tour-panel" class="tour-panel min-w-0" role="tabpanel" aria-labelledby="tab-map" tabindex="0">
+          <div class="preview-frame">
+            <div class="preview-bar flex items-center justify-between gap-4"><span class="preview-lights" aria-hidden="true"></span><span>SLC LabLink · v1.0.0</span></div>
+            <a class="screenshot-link" href="/assets/map.png" data-zoom aria-label="ขยายภาพหน้าจอ">
+              <img id="tour-image" src="/assets/map.png" alt="หน้าแผนผังห้องของ SLC LabLink" width="1240" height="780" loading="lazy">
+              <span class="zoom-label" aria-hidden="true">ขยายภาพ</span>
+            </a>
+          </div>
+          <div class="tour-caption flex flex-wrap items-center justify-between gap-3">
+            <p id="tour-caption">วางเครื่องตามโต๊ะจริง แยกสถานะด้วยสี แล้วเลือกกลุ่มทั้งแถวหรือคอลัมน์</p>
+            <a id="tour-guide" href="/guide/#room">อ่านวิธีใช้ส่วนนี้</a>
+          </div>
+        </div>
+      </div>
+      <div class="supplement grid gap-3 md:grid-cols-2" data-reveal>
+        <a href="/guide/#history"><strong>ประวัติการใช้งาน</strong><span>ค้นตามเครื่อง ผู้ใช้ หรือช่วงเวลา</span></a>
+        <a href="/guide/#directory"><strong>แหล่งข้อมูลนักเรียน</strong><span>เชื่อม API หรือนำเข้าทะเบียนจากไฟล์</span></a>
+      </div>
+    </section>
+
+    <section class="onboard border-y" id="start">
+      <div class="wrap section">
+        <div class="section-title max-w-2xl" data-reveal>
+          <p class="kicker">เริ่มใช้งานผ่าน LAN</p>
+          <h2>ตั้งห้องครั้งแรกใน 3 ขั้นตอน</h2>
+          <p>ใช้ตัวติดตั้งเดียวกัน แล้วเลือกบทบาทตามหน้าที่ของแต่ละเครื่อง</p>
+        </div>
+        <ol class="steps grid gap-4 md:grid-cols-3" data-reveal>
+          <li><span class="step-number">01</span><h3>ตั้งเครื่องผู้ดูแล</h3><p>สร้างชื่อห้องและบัญชีผู้ดูแลจากตัวติดตั้ง</p></li>
+          <li><span class="step-number">02</span><h3>ติดตั้งเครื่องผู้ใช้</h3><p>ระบุชื่อห้องเดียวกัน แล้วรอให้โปรแกรมค้นหาผ่าน LAN</p></li>
+          <li><span class="step-number">03</span><h3>อนุมัติการจับคู่</h3><p>ตรวจชื่อเครื่องที่ร้องขอแล้วกดยอมรับในหน้าผู้ดูแล</p></li>
+        </ol>
+        <a class="button primary" href="/guide/#install" data-reveal>ดูขั้นตอนแบบละเอียด</a>
+      </div>
+    </section>
+
+    <section class="wrap section" id="download">
+      <div class="section-title max-w-2xl" data-reveal>
+        <h2>ดาวน์โหลดและซอร์สโค้ด</h2>
+        <p>เลือกตัวติดตั้งสำหรับ Windows หรือเข้าไปดูโครงการบน GitHub</p>
+      </div>
+      <div class="release-grid grid gap-4 md:grid-cols-2" data-reveal data-release-links>
+        <article class="release-card">
+          <span class="release-mark" aria-hidden="true">↓</span>
+          <h3>ตัวติดตั้ง SLC LabLink</h3>
+          <p class="release-meta"><span>Windows x64</span><span>v1.0.0</span><span>EXE</span></p>
+          <p>ใช้ไฟล์เดียวกันสำหรับเครื่องผู้ดูแลและเครื่องผู้ใช้ แล้วเลือกบทบาทระหว่างติดตั้ง</p>
+          <p class="release-status" data-download-status>รอเผยแพร่ตัวติดตั้งบน GitHub Releases</p>
+          <div class="actions flex flex-wrap items-center gap-3">
+            <a class="button primary" data-installer-link hidden>ดาวน์โหลด v1.0.0</a>
+            <a class="button secondary" href="/guide/#install">วิธีติดตั้ง</a>
+          </div>
+        </article>
+        <article class="release-card" id="source">
+          <span class="release-mark" aria-hidden="true"><img src="/assets/github.svg" width="25" height="25" alt=""></span>
+          <h3>ซอร์สโค้ดบน GitHub</h3>
+          <p>โปรเจกต์เตรียมเปิดซอร์ส โค้ดแอป Windows เว็บไซต์ และคู่มือจะอยู่ใน repository ของโครงการ</p>
+          <p class="release-status" data-source-status>รอเปิด repository สาธารณะ</p>
+          <div class="actions flex flex-wrap items-center gap-3">
+            <a class="button secondary github" data-source-link href="https://github.com/Suding58"><img src="/assets/github.svg" width="20" height="20" alt=""><span>โปรไฟล์ GitHub ของผู้พัฒนา</span></a>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap section faq-layout grid gap-8 lg:grid-cols-[.55fr_1fr]" aria-labelledby="faq-title">
+      <div class="section-title" data-reveal><p class="kicker">ก่อนติดตั้ง</p><h2 id="faq-title">คำถามที่พบบ่อย</h2></div>
+      <div class="faq grid content-start gap-3" data-reveal>
+        <details><summary>เครื่องผู้ดูแลยังปิดอยู่ ติดตั้งเครื่องผู้ใช้ได้ไหม</summary><p>ติดตั้งได้โดยระบุชื่อห้องไว้ก่อน เมื่อเครื่องผู้ดูแลเปิดและโปรแกรมค้นพบห้อง เครื่องผู้ใช้จึงส่งคำขอจับคู่</p></details>
+        <details><summary>ต้องใช้อินเทอร์เน็ตตลอดเวลาหรือเปล่า</summary><p>การจัดการเครื่องและการส่งภาพทำงานผ่าน LAN ถ้าเลือกใช้ API ทะเบียนจากภายนอก เครื่องผู้ดูแลต้องติดต่อ API นั้นเพื่อยืนยันผู้ใช้</p></details>
+        <details><summary>มีคู่มือสำหรับจัดแผนผังและตั้งกฎไหม</summary><p>มีขั้นตอนพร้อมภาพประกอบใน <a href="/guide/#room">เครื่องมือห้อง</a> และ <a href="/guide/#devices">จัดการเครื่อง</a></p></details>
+      </div>
+    </section>
+  </main>
+  <footer class="site-footer"><div class="wrap bar"><span>SLC LabLink · SAMSUDIN MAMA</span><a class="github" href="https://github.com/Suding58"><img src="/assets/github.svg" width="20" height="20" alt="">GitHub · Suding58</a></div></footer>
+</body>
+</html>

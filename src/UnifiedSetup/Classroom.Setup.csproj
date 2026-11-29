@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <Product>SLC LabLink</Product>
+    <AssemblyTitle>SLC LabLink · ตัวติดตั้ง</AssemblyTitle>
+    <Description>SLC LabLink · ตัวติดตั้งระบบจัดการห้องคอมพิวเตอร์</Description>
+    <ApplicationIcon>../Branding/SLC-LabLink.ico</ApplicationIcon>
+    <ApplicationManifest>../Branding/Windows.manifest</ApplicationManifest>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>Classroom.Setup</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.15" />
+    <ProjectReference Include="../Client/Classroom.Client.csproj" />
+    <ProjectReference Include="../Desktop/Classroom.DesktopUi.csproj" />
+    <Compile Include="../Desktop/Interop/LegacyBrowserRegistration.cs" Link="LegacyBrowserRegistration.cs" />
+    <AvaloniaResource Include="../Branding/Fonts/Niramit-*.ttf" Link="Assets/%(Filename)%(Extension)" />
+    <AvaloniaResource Include="../Branding/Fonts/Niramit-OFL.txt" Link="Assets/Niramit-OFL.txt" />
+    <AvaloniaResource Include="../Branding/Icons/Setup-Solar.json" Link="Assets/solar-paths.json" />
+    <AvaloniaResource Include="../Branding/SLC-LabLink.ico" Link="Assets/SLC-LabLink.ico" />
+    <EmbeddedResource Include="Networking/Network.ps1" LogicalName="Network.ps1" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PayloadRoot)' != ''">
+    <EmbeddedResource Include="$(PayloadRoot)/applications.zip" LogicalName="applications.zip" />
+    <EmbeddedResource Include="$(PayloadRoot)/applications.json" LogicalName="applications.json" />
+  </ItemGroup>
+</Project>

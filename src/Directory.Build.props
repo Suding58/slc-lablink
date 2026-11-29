@@ -1,0 +1,22 @@
+<Project>
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <!-- LAN updaters already deployed compare the assembly version numerically. -->
+    <LanBuildVersion Condition="'$(LanBuildVersion)' == '' and '$(Version)' == '1.0.0'">1.6.69</LanBuildVersion>
+    <AssemblyVersion Condition="'$(LanBuildVersion)' != ''">$(LanBuildVersion).0</AssemblyVersion>
+    <FileVersion Condition="'$(LanBuildVersion)' != ''">$(Version).0</FileVersion>
+    <Company>SAMSUDIN MAMA</Company>
+    <Authors>SAMSUDIN MAMA</Authors>
+    <Publisher>SAMSUDIN MAMA</Publisher>
+    <Product>SLC LabLink</Product>
+    <Description>ระบบจัดการห้องคอมพิวเตอร์</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyMetadata Include="Publisher" Value="$(Publisher)" />
+    <AssemblyMetadata Include="Developer" Value="$(Authors)" />
+  </ItemGroup>
+  <Target Name="KeepLanVersionAssembly" AfterTargets="Publish" Condition="'$(KeepLanVersionAssembly)' == 'true' and '$(PublishSingleFile)' == 'true'">
+    <!-- Older LAN installers read the managed version before starting the packaged executable. -->
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PublishDir)" />
+  </Target>
+</Project>
