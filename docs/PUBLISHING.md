@@ -22,7 +22,7 @@
 
 [เอกสาร Vercel สำหรับ GitHub](https://vercel.com/docs/git/vercel-for-github) · [เอกสารการตั้งค่าโปรเจกต์ Vercel](https://vercel.com/docs/project-configuration)
 
-เพิ่มตัวแปรด้านล่างใน Vercel แล้ว deploy ใหม่เมื่อลิงก์สาธารณะพร้อม
+เว็บไซต์ใช้ลิงก์ GitHub ของโครงการจาก `site/index.html` โดยอัตโนมัติ หากต้องการชี้ไปยัง repository หรือไฟล์ Release อื่น ให้กำหนดตัวแปรด้านล่างใน Vercel แล้ว deploy ใหม่
 
 | ตัวแปร | ค่าที่ใช้ |
 | --- | --- |

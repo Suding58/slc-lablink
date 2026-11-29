@@ -189,7 +189,6 @@ if (releaseLinks) {
   const installer = releaseLinks.querySelector('[data-installer-link]');
   const downloadStatus = releaseLinks.querySelector('[data-download-status]');
   const sourceLink = releaseLinks.querySelector('[data-source-link]');
-  const sourceStatus = releaseLinks.querySelector('[data-source-status]');
   const repo = import.meta.env.VITE_GITHUB_REPOSITORY?.trim().replace(/\/$/, '');
 
   if (repo && /^https:\/\/github\.com\/[A-Za-z\d-]+\/[A-Za-z\d][A-Za-z\d_.-]*$/i.test(repo)) {
@@ -202,12 +201,8 @@ if (releaseLinks) {
     }
     const isReleaseFile = file?.origin === releases.origin && file.pathname.startsWith(`${releases.pathname}/download/`);
     sourceLink.href = repo;
-    sourceLink.querySelector('span').textContent = 'ดูซอร์สโค้ดบน GitHub';
-    sourceStatus.hidden = true;
     installer.href = isReleaseFile ? file.href : releases.href;
     installer.textContent = isReleaseFile ? 'ดาวน์โหลด v1.0.0' : 'ดูรุ่นใน GitHub Releases';
-    downloadStatus.hidden = true;
-    installer.hidden = false;
   }
 
   if (import.meta.env.DEV) {
@@ -217,7 +212,6 @@ if (releaseLinks) {
       installer.href = local;
       installer.download = 'SLC LabLink Setup 1.0.0.exe';
       installer.textContent = 'ดาวน์โหลด v1.0.0';
-      installer.hidden = false;
       downloadStatus.hidden = false;
       const bytes = Number(response.headers.get('content-length'));
       const size = bytes > 0 ? ` · ${(bytes / (1024 * 1024)).toLocaleString('th-TH', { maximumFractionDigits: 1 })} MiB` : '';
