@@ -91,6 +91,8 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
 
         var used = map.Aisles.ToHashSet();
         if (used.Count != map.Aisles.Length || map.Administrator is { } position && !used.Add(position)) return false;
+        if (map.DoorCells.Length > map.Rows * map.Columns ||
+            map.DoorCells.Any(cell => cell is null || !map.IsBoundary(cell) || !used.Add(cell))) return false;
         var devices = new HashSet<string>(StringComparer.Ordinal);
         return seats.All(seat => seat is not null && !string.IsNullOrEmpty(seat.Device) && devices.Add(seat.Device) &&
             ValidIssue(seat.Issue) && (seat.Cell is { } cell ? map.Contains(cell) && used.Add(cell) : seat is { Row: -1, Column: -1 }));
@@ -367,12 +369,21 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
 
     public IResult ReportPower(string device, PowerReceipt receipt)
     {
+        if (receipt.WindowsError is <= 0 || receipt.Success && receipt.WindowsError is not null)
+            return Results.BadRequest();
         var pairing = pairings.PairingId(device);
         lock (gate)
         {
             if (!power.TryGetValue(device, out var entry) || entry.Pairing != pairing ||
                 entry.Order.Id != receipt.Id || entry.Order.Status != "committed") return Results.Conflict();
-            power[device] = entry with { Order = entry.Order with { Status = receipt.Success ? "submitted" : "failed" } };
+            power[device] = entry with
+            {
+                Order = entry.Order with
+                {
+                    Status = receipt.Success ? "submitted" : "failed",
+                    WindowsError = receipt.WindowsError
+                }
+            };
             return Results.NoContent();
         }
     }

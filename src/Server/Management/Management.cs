@@ -230,7 +230,8 @@ sealed class Management(School school, Room room)
         DeviceAction.SetVolume => request.Value is >= 0 and <= 100,
         DeviceAction.AdjustVolume => request.Value is >= -50 and <= 50 and not 0,
         DeviceAction.SetMute => request.Value is 0 or 1,
-        DeviceAction.SignOut => request.Text is null && request.Value is null,
+        DeviceAction.SignOut or DeviceAction.CloseOpenApps or DeviceAction.UpdateProgram =>
+            request.Text is null && request.Value is null,
         DeviceAction.Wake or DeviceAction.AllowGuest => true,
         _ => false
     };
@@ -269,6 +270,7 @@ sealed class Management(School school, Room room)
         FileDestination? destination = null)
     {
         var online = room.Desks().Where(desk => desk.Online).ToDictionary(desk => desk.Id);
+        var release = kind == DeviceAction.UpdateProgram ? LanReleases.Current("student") : null;
         var batch = Guid.NewGuid();
         lock (gate)
         {
@@ -288,6 +290,21 @@ sealed class Management(School school, Room room)
                     issue = $"อัปเดต {ProductIdentity.StudentDisplayName} เพื่อรองรับการเปลี่ยนพื้นหลัง";
                 if (issue is null && kind == DeviceAction.SignOut && !desk!.SignOutTools)
                     issue = $"อัปเดต {ProductIdentity.StudentDisplayName} เพื่อรองรับคำสั่งออกจากระบบ";
+                if (issue is null && kind == DeviceAction.CloseOpenApps && !desk!.CloseOpenAppsTools)
+                    issue = $"อัปเดต {ProductIdentity.StudentDisplayName} เพื่อรองรับคำสั่งปิดโปรแกรมที่เปิดอยู่";
+                if (issue is null && kind == DeviceAction.UpdateProgram)
+                {
+                    if (release is null) issue = "ยังไม่มีชุดอัปเดตสำหรับเครื่องผู้ใช้ที่เผยแพร่ผ่าน LAN";
+                    else if (desk!.Version is not { RemoteUpdate: true } installed)
+                        issue = "ติดตั้งรุ่นที่รองรับอัปเดตจากผู้ดูแลบนเครื่องนี้ก่อน";
+                    else if (Version.Parse(installed.Build) >= Version.Parse(release.Version))
+                    {
+                        Add(id, kind, null, null, null, "done", $"ติดตั้ง v{installed.Display} อยู่แล้ว", batch);
+                        continue;
+                    }
+                    else if (work.Values.Any(item => item.Device == id && item.Task.Kind == kind && item.Status is "queued" or "sent"))
+                        continue;
+                }
                 var inventory = CurrentInventory(id);
                 if (issue is null && destination is { } target &&
                     inventory?.Folders.Any(folder => folder.Root == target.Root) != true)
@@ -306,7 +323,7 @@ sealed class Management(School school, Room room)
                     };
                     continue;
                 }
-                Add(id, kind, text, value, eligible ? file : null,
+                Add(id, kind, release?.Version ?? text, value, eligible ? file : null,
                     eligible ? "queued" : desk is null ? "offline" : "failed", issue ?? "รอเครื่องรับคำสั่ง", batch, destination);
             }
             return Results.Ok(true);
@@ -321,7 +338,8 @@ sealed class Management(School school, Room room)
         if (work.Count >= 600) return null;
         var task = new DeviceTask(Guid.NewGuid(), kind, text, value, destination);
         var now = DateTimeOffset.UtcNow;
-        work.Add(task.Id, new(task, device, status, detail, now, now.AddSeconds(file is null ? 25 : 90), batch, file));
+        work.Add(task.Id, new(task, device, status, detail, now,
+            now.AddSeconds(kind == DeviceAction.UpdateProgram ? 480 : file is null ? 25 : 90), batch, file));
         return task.Id;
     }
 
@@ -333,7 +351,8 @@ sealed class Management(School school, Room room)
             var pending = work.Values.Where(item => item.Device == device && item.Status == "queued")
                 .OrderBy(item => item.Created).Take(1).ToArray();
             foreach (var item in pending)
-                work[item.Task.Id] = item with { Status = "sent", Detail = "เครื่องรับคำสั่งแล้ว รอผล" };
+                work[item.Task.Id] = item with { Status = "sent", Detail = item.Task.Kind == DeviceAction.UpdateProgram
+                    ? "เครื่องกำลังดาวน์โหลดและติดตั้งอัปเดต" : "เครื่องรับคำสั่งแล้ว รอผล" };
             return new(Policy(device).Effective(), pending.Select(item => item.Task).ToArray(), Listening(device),
                 CurrentInventory(device) is null, Lease(device));
         }

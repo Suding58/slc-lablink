@@ -9,7 +9,7 @@
 3. แยกตัวติดตั้ง EXE, FFmpeg, MediaMTX, ข้อมูลห้อง, รายงานทดสอบ, รหัสกู้คืน, ไฟล์ตั้งค่าเครื่องและใบรับรองออกจาก source commit กฎสำหรับไฟล์เหล่านี้อยู่ใน `.gitignore`
 4. เก็บ URL และ API Key ของโรงเรียนไว้ในเครื่องผู้ดูแลหรือที่จัดเก็บขององค์กร ตั้งค่าผ่านเมนู **แหล่งข้อมูลนักเรียน** หรือกำหนด `STUDENT_LOOKUP_API_URL` และ `STUDENT_LOOKUP_API_KEY` ในสภาพแวดล้อมของเซิร์ฟเวอร์หรือไฟล์ที่กำหนดใน `studentLookupEnvironmentFile` สำหรับการตั้งค่าผ่านสภาพแวดล้อม ให้ตรวจว่ากำหนดทั้งสองค่าเมื่ออัปเกรดจากรุ่นเดิม
 5. รวม [สัญญาอนุญาตแบบ source-available](../LICENSE) ของโครงการและ [เครดิตส่วนประกอบภายนอก](THIRD_PARTY_NOTICES.md) ในซอร์ส ตรวจข้อกำหนดของ FFmpeg, MediaMTX และไลบรารีที่ใช้ก่อนแจกแพ็กเกจภายนอก รวมถึงลายเซ็น Authenticode ของไฟล์ติดตั้งตามนโยบายขององค์กร
-6. สร้าง GitHub Release แท็ก `v1.0.0` แล้วแนบ EXE เป็นไฟล์ของ Release
+6. สร้าง GitHub Release ตามเวอร์ชันที่เผยแพร่ แล้วแนบ EXE เป็นไฟล์ของ Release
 
 [การเลือกสัญญาอนุญาตบน GitHub](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository) · [วิธีเผยแพร่ GitHub Release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
 
@@ -22,7 +22,7 @@
 
 [เอกสาร Vercel สำหรับ GitHub](https://vercel.com/docs/git/vercel-for-github) · [เอกสารการตั้งค่าโปรเจกต์ Vercel](https://vercel.com/docs/project-configuration)
 
-เว็บไซต์ใช้ลิงก์ GitHub ของโครงการจาก `site/index.html` โดยอัตโนมัติ หากต้องการชี้ไปยัง repository หรือไฟล์ Release อื่น ให้กำหนดตัวแปรด้านล่างใน Vercel แล้ว deploy ใหม่
+เว็บไซต์ใช้ลิงก์ GitHub ของโครงการจาก `site/index.html` โดยอัตโนมัติ หากนำเว็บไปใช้กับ repository อื่น ให้กำหนดตัวแปรด้านล่างใน Vercel แล้ว deploy ใหม่
 
 | ตัวแปร | ค่าที่ใช้ |
 | --- | --- |
@@ -41,4 +41,4 @@ npm run dev
 
 เปิด [หน้าแนะนำ](http://127.0.0.1:5173/) และ [คู่มือ](http://127.0.0.1:5173/guide/) ภาพในคู่มือสร้างจาก UI ของโปรแกรมจริงที่ใช้เครื่องและข้อมูลทดสอบ ใช้ `npm run build` เพื่อตรวจไฟล์สำหรับ Vercel
 
-หากต้องการทดลองดาวน์โหลดผ่านเว็บในเครื่อง ให้ใส่ไฟล์ `SLC LabLink Setup 1.0.0.exe` ที่ `site/.local-downloads/` จากนั้นเปิด `/#download` ไฟล์นี้ใช้กับ dev server ในเครื่องและอยู่นอกผลลัพธ์ build
+หากต้องการทดลองดาวน์โหลดผ่านเว็บในเครื่อง ให้ใส่ไฟล์ `SLC LabLink Setup 1.0.1.exe` ที่ `site/.local-downloads/` จากนั้นเปิด `/#download` ไฟล์นี้ใช้กับ dev server ในเครื่องและอยู่นอกผลลัพธ์ build

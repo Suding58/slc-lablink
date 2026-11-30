@@ -77,7 +77,8 @@ try {
     { id: randomUUID(), keyHash: device.keyHash, pairedAt: new Date().toISOString() }]));
   await writeFile(resolve(lab, 'activity.pairings.json'), JSON.stringify(pairings));
   start(serverExe, [], { CLASSROOM_CONFIG: resolve(lab, 'server.json'), STUDENT_LOOKUP_API_KEY: '' }, 'ASP.NET');
-  start(mediaExe, [resolve('config/mediamtx.yaml')], { MTX_LOGLEVEL: 'debug' }, 'MediaMTX');
+  start(mediaExe, [resolve('config/mediamtx.yaml')],
+    { MTX_LOGLEVEL: 'debug', MTX_API: 'yes', MTX_APIADDRESS: '127.0.0.1:19197', MTX_AUTHHTTPEXCLUDE_0_ACTION: 'api' }, 'MediaMTX');
   await waitFor(async () => {
     try { return (await fetch(origin + '/health')).ok; }
     catch { return false; }
@@ -136,9 +137,11 @@ try {
   console.log('PASS login, logout, anonymous activity, delayed batch and replay deduplication');
 
   await api('/api/teacher/input/pc01', { token: owner, body: { kind: 'key', key: 65 }, status: 403 });
+  let broadcastAudience = null;
+  let broadcastStills = [];
   const plan = (control = true, broadcastFullScreen = false) => api('/api/teacher/plan', {
     token: owner, body: { desks: ['pc01', 'pc02'], focus: 'pc01', control, broadcast: true,
-      nativeResolution: true, broadcastFullScreen }, status: 204
+      nativeResolution: true, broadcastFullScreen, broadcastTargets: broadcastAudience, broadcastStills }, status: 204
   });
   const input = (device, body, status) => api('/api/teacher/input/' + device, { token: owner, body, status });
   const wheel = { kind: 'wheel', x: 0.4, y: 0.5, wheel: -1 };
@@ -162,6 +165,83 @@ try {
   assert.equal(stopped.broadcast, false);
   assert.equal(stopped.broadcastFullScreen, false);
   console.log('PASS windowed and fullscreen broadcast plans, legacy students and stop');
+  const targetedPlan = (targets, snapshot = null, stills = []) => api('/api/teacher/plan', {
+    token: owner, body: { desks: [], control: false, broadcast: targets !== false,
+      broadcastTargets: targets || null, broadcastSnapshot: snapshot, broadcastStills: stills,
+      locks: [{ device: d1.deviceId, locks: 1 }] }, status: 204
+  });
+  const receiverPulse = token => api('/api/station/pulse', {
+    token, body: { video: false, presentationModes: true, lockControls: true }
+  });
+  const snapshot = async () => {
+    const id = randomUUID();
+    const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
+    const response = await fetch(origin + '/api/teacher/broadcast-snapshot/' + id, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + owner, 'Content-Type': 'image/jpeg' }, body: bytes
+    });
+    assert.equal(response.status, 204);
+    return { id, bytes };
+  };
+  const fetchImage = (token, id) => fetch(origin + '/api/station/broadcast-snapshot/' + id,
+    { headers: { Authorization: 'Bearer ' + token } });
+  await targetedPlan([d1.deviceId]);
+  const firstReceiver = await receiverPulse(devices[0]);
+  assert.equal(firstReceiver.broadcast, true);
+  assert.equal(firstReceiver.locks, 1);
+  assert.equal((await receiverPulse(devices[1])).broadcast, false);
+  const broadcastRead = { path: 'teacher', action: 'read' };
+  const affectedTicket = await api('/api/media/ticket', { token: devices[0], body: broadcastRead });
+  await api('/api/media/ticket', { token: devices[1], body: broadcastRead, status: 403 });
+  const frozen = await snapshot();
+  assert.equal((await fetchImage(devices[0], frozen.id)).status, 404, 'a staged image is private until activated');
+  await targetedPlan([d1.deviceId], frozen.id);
+  assert.equal((await receiverPulse(devices[0])).broadcastSnapshot, frozen.id);
+  assert.equal((await fetchImage(devices[1], frozen.id)).status, 404);
+  const response = await fetchImage(devices[0], frozen.id);
+  assert.equal(response.status, 200);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), frozen.bytes);
+  const replacement = await snapshot();
+  await targetedPlan(null, replacement.id);
+  assert.equal((await receiverPulse(devices[1])).broadcastSnapshot, replacement.id);
+  assert.equal((await fetchImage(devices[0], frozen.id)).status, 404);
+  await targetedPlan([d2.deviceId], replacement.id);
+  const removedReceiver = await receiverPulse(devices[0]);
+  assert.equal(removedReceiver.broadcast, false);
+  assert.equal(removedReceiver.locks, 1, 'stopping a share preserves the requested screen lock');
+  assert.equal((await fetchImage(devices[0], replacement.id)).status, 404);
+  assert.equal((await fetch(origin + '/api/media/fallback/teacher', {
+    headers: { Authorization: 'Bearer ' + affectedTicket.token }
+  })).status, 403);
+  assert.equal((await receiverPulse(devices[1])).broadcast, true);
+  await targetedPlan([d2.deviceId]);
+  assert.ok(!(await receiverPulse(devices[1])).broadcastSnapshot);
+  assert.equal((await fetchImage(devices[1], replacement.id)).status, 404);
+  await targetedPlan(false);
+  assert.equal((await receiverPulse(devices[1])).broadcast, false);
+  console.log('PASS targeted sharing, restricted snapshot access, freeze, replace, resume, partial stop and retained locks');
+  await targetedPlan(null);
+  const pc01Image = await snapshot();
+  const pc02Image = await snapshot();
+  const firstStill = { device: d1.deviceId, snapshot: pc01Image.id };
+  const secondStill = { device: d2.deviceId, snapshot: pc02Image.id };
+  await targetedPlan(null, null, [firstStill]);
+  assert.equal((await receiverPulse(devices[0])).broadcastSnapshot, pc01Image.id);
+  assert.ok(!(await receiverPulse(devices[1])).broadcastSnapshot);
+  await targetedPlan(null, null, [firstStill, secondStill]);
+  assert.equal((await receiverPulse(devices[1])).broadcastSnapshot, pc02Image.id);
+  assert.equal((await fetchImage(devices[0], pc02Image.id)).status, 404);
+  assert.equal((await fetchImage(devices[1], pc01Image.id)).status, 404);
+  const refreshedImage = await snapshot();
+  await targetedPlan(null, null, [{ ...firstStill, snapshot: refreshedImage.id }, secondStill]);
+  assert.equal((await receiverPulse(devices[0])).broadcastSnapshot, refreshedImage.id);
+  assert.equal((await receiverPulse(devices[1])).broadcastSnapshot, pc02Image.id);
+  assert.equal((await fetchImage(devices[0], pc01Image.id)).status, 404);
+  await targetedPlan([d2.deviceId], null, [secondStill]);
+  assert.equal((await receiverPulse(devices[0])).broadcast, false);
+  assert.equal((await receiverPulse(devices[0])).locks, 1);
+  assert.equal((await receiverPulse(devices[1])).broadcastSnapshot, pc02Image.id);
+  await targetedPlan(false);
+  console.log('PASS independent freeze, replacement and partial stop preserve other stations and screen locks');
   await plan(false);
   assert.equal((await pulse(devices[0], second.id)).capture, 'focus');
   const nativeView = await pulse(devices[0], second.id, true);
@@ -237,7 +317,51 @@ try {
       throw error;
     });
     console.log('PASS WebRTC on Windows loopback: one teacher to two readers, two desks to one teacher concurrently');
+    const broadcastReaders = async () => {
+      const response = await fetch('http://127.0.0.1:19197/v3/webrtcsessions/list', { signal: AbortSignal.timeout(2000) });
+      assert.equal(response.status, 200, 'MediaMTX test API');
+      return ((await response.json()).items ?? []).filter(session => session.path === 'teacher' && session.state === 'read');
+    };
+    await waitFor(async () => (await broadcastReaders()).length === 2, 'Expected both broadcast receivers');
+    const remainingTime = await viewers[2].locator('video').evaluate(video => video.currentTime);
+    const selectiveFreeze = await snapshot();
+    broadcastStills = [{ device: d1.deviceId, snapshot: selectiveFreeze.id }];
+    await plan();
+    await waitFor(async () => (await broadcastReaders()).length === 1, 'Frozen station kept its live WebRTC session');
+    await viewers[2].waitForFunction(time => document.querySelector('video').currentTime > time + 0.4, remainingTime);
+    broadcastAudience = [d2.deviceId];
+    broadcastStills = [];
+    await plan();
+    await waitFor(async () => (await broadcastReaders()).length === 1, 'Removed station kept its WebRTC session');
+    await viewers[2].waitForFunction(time => document.querySelector('video').currentTime > time + 0.4, remainingTime);
+    console.log('PASS partial stop disconnects the removed WebRTC receiver and leaves the other stream running');
     const expanded = viewers[0];
+    const overview = { ...incoming[0], id: incoming[0].path, label: 'PC01' };
+    const overviewTile = expanded.locator('#grid .tile').first();
+    await expanded.evaluate(feed => window.classroomFeeds([{ ...feed, paused: true }]), overview);
+    await expanded.waitForFunction(() => {
+      const tile = document.querySelector('#grid .tile');
+      return tile.dataset.state === 'cached' && tile.querySelector('video').srcObject === null &&
+        tile.querySelector('.snapshot').width === 320 && !tile.querySelector('.snapshot-label').hidden &&
+        tile.querySelector('.live-dot').hidden;
+    });
+    const savedImage = await overviewTile.locator('.snapshot').evaluate(canvas => canvas.toDataURL());
+    await expanded.evaluate(feed => window.classroomFeeds([{ ...feed, token: '' }]), overview);
+    assert.equal(await overviewTile.getAttribute('data-state'), 'cached');
+    assert.equal(await overviewTile.locator('.snapshot').evaluate(canvas => canvas.toDataURL()), savedImage);
+    await expanded.evaluate(feed => window.classroomFeeds([feed]), overview);
+    await expanded.waitForFunction(() => document.querySelector('#grid .tile')?.dataset.state === 'live');
+    assert.equal(await overviewTile.locator('.snapshot').isVisible(), false);
+    await expanded.evaluate(feed => window.classroomFeeds([{ ...feed, paused: true, imagesHidden: true }]), overview);
+    assert.equal(await overviewTile.getAttribute('data-state'), 'disabled');
+    assert.equal(await overviewTile.locator('.snapshot').isVisible(), false);
+    assert.equal(await overviewTile.locator('video').evaluate(video => video.srcObject), null);
+    await expanded.evaluate(feed => window.classroomFeeds([{ ...feed, token: '' }]), overview);
+    assert.equal(await overviewTile.getAttribute('data-state'), 'cached');
+    await expanded.evaluate(feed => window.classroomFeeds([{ ...feed, offline: true }]), overview);
+    assert.equal(await overviewTile.getAttribute('data-state'), 'offline');
+    assert.equal(await overviewTile.locator('.snapshot').evaluate(canvas => canvas.width), 0);
+    console.log('PASS overview retains its last image on pause and restore, hides it when disabled, and clears it when offline');
     const focused = { ...incoming[0], id: incoming[0].path, label: 'PC01', focus: true };
     await expanded.setViewportSize({ width: 240, height: 140 });
     await expanded.evaluate(feed => window.classroomFeeds([feed], true, false), focused);

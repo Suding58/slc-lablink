@@ -476,7 +476,12 @@ internal sealed class StudentWindow : Form
                     AppPolicyReporting: true, AppPolicyRevision: tools.AppPolicyRevision,
                     CursorSeparated: wantedMedia?.SeparateCursor == true &&
                         (publisher.Video ? publisher.CursorSeparated : wantedMedia.FallbackCapture),
-                    OutputVolume: wantedMedia?.Capture is "focus" or "focus-native" ? StationTools.OutputVolume() : null, Workflow: true),
+                    OutputVolume: wantedMedia?.Capture is "focus" or "focus-native" ? StationTools.OutputVolume() : null, Workflow: true,
+                    CloseOpenAppsTools: true, Version: new StationVersion(
+                        ProductIdentity.DisplayVersion(typeof(StudentWindow).Assembly),
+                        typeof(StudentWindow).Assembly.GetName().Version!.ToString(3),
+                        StationTools.CanUpdate && api.Origin.Scheme == "https" &&
+                            config.CertificateSha256 is { } pin && TlsPin.Valid(pin))),
                 lifetime.Token);
             if (ending) return;
             responseMilliseconds = (int)Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -498,11 +503,13 @@ internal sealed class StudentWindow : Form
                 }
             }
             else fallbackTimer.Stop();
-            classroomLocks.Set(desktopLocked ? StationLocks.None : state.Locks, state.LockSeconds, state.RestoreLocks);
+            var presenting = state.Broadcast && !desktopLocked;
+            classroomLocks.Set(desktopLocked ? StationLocks.None : state.Locks, state.LockSeconds, state.RestoreLocks,
+                presenting);
             if (!desktopLocked) _ = powerCountdown.Update(state.Power, api, lifetime.Token);
             cursorTimer.Enabled = state.SeparateCursor && !desktopLocked && !state.Locks.HasFlag(StationLocks.Screen);
-            UpdateBroadcastPresentation(state.Broadcast && !desktopLocked &&
-                !classroomLocks.Applied.HasFlag(StationLocks.Screen), state.BroadcastFullScreen || Waiting);
+            UpdateBroadcastPresentation(presenting, state.BroadcastFullScreen || Waiting ||
+                classroomLocks.Applied.HasFlag(StationLocks.Screen), state.BroadcastSnapshot);
             ReviewPolicies();
             ReviewEntry();
             classroomLocks.RaiseBanners();
@@ -665,8 +672,21 @@ internal sealed class StudentWindow : Form
 
         if (!ending && !desktopLocked && wantedMedia?.Broadcast == true && broadcast is { IsDisposed: false } current)
         {
+            if (wantedMedia.BroadcastSnapshot is { } snapshot)
+            {
+                if (current.DisplayedSnapshot == snapshot) return;
+                using var frame = new MemoryStream();
+                await api.Download($"api/station/broadcast-snapshot/{snapshot}", frame, lifetime.Token);
+                if (!ending && !desktopLocked && wantedMedia is { Broadcast: true, BroadcastSnapshot: var latest } &&
+                    latest == snapshot && broadcast == current)
+                {
+                    frame.Position = 0;
+                    current.ShowSnapshot(snapshot, frame);
+                }
+                return;
+            }
             var ticket = await api.Post<MediaTicket>("api/media/ticket", new MediaRequest("teacher", "read"), lifetime.Token);
-            if (!ending && !desktopLocked && wantedMedia?.Broadcast == true && broadcast == current)
+            if (!ending && !desktopLocked && wantedMedia is { Broadcast: true, BroadcastSnapshot: null } && broadcast == current)
                 current.SetTicket(ticket);
         }
     }
@@ -686,7 +706,7 @@ internal sealed class StudentWindow : Form
         monitoringActive = message is not null;
     }
 
-    private void UpdateBroadcastPresentation(bool active, bool fullScreen)
+    private void UpdateBroadcastPresentation(bool active, bool fullScreen, Guid? snapshot)
     {
         if (!active)
         {
@@ -696,6 +716,7 @@ internal sealed class StudentWindow : Form
 
         if (broadcast is null || broadcast.IsDisposed)
             broadcast = new BroadcastWindow(api.Origin, config.CertificateSha256, videoCache);
+        broadcast.SetSnapshot(snapshot);
         broadcast.SetPresentation(fullScreen);
         if (!broadcast.Visible)
         {
@@ -1012,8 +1033,15 @@ internal sealed class BroadcastWindow : Form
         Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
         ForeColor = Color.White, BackColor = Background, Visible = false
     };
+    private readonly PictureBox stillImage = new()
+    {
+        Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Background,
+        Visible = false, TabStop = false
+    };
     private PlayerBridge? bridge;
     private MediaTicket? latest;
+    private Guid? requestedSnapshot;
+    public Guid? DisplayedSnapshot { get; private set; }
     private bool fullScreen;
     private bool ending;
     private Rectangle windowedBounds;
@@ -1028,6 +1056,7 @@ internal sealed class BroadcastWindow : Form
         BackColor = Background;
         Controls.Add(web);
         Controls.Add(playbackError);
+        Controls.Add(stillImage);
         Shown += async (_, _) =>
         {
             if (fullScreen) CoverDisplay();
@@ -1041,8 +1070,11 @@ internal sealed class BroadcastWindow : Form
                 bridge = new PlayerBridge(web.CoreWebView2, origin, certificateSha256, expanded: true);
                 bridge.MessageReceived += message =>
                 {
-                    if (message is { Id: "teacher", Kind: "state", State: "live" or "fallback" })
+                    if (requestedSnapshot is null && message is { Id: "teacher", Kind: "state", State: "live" or "fallback" })
+                    {
                         playbackError.Visible = false;
+                        ClearSnapshot();
+                    }
                 };
                 UpdateFeed();
             }
@@ -1059,6 +1091,38 @@ internal sealed class BroadcastWindow : Form
         UpdateFeed();
     }
 
+    public void SetSnapshot(Guid? id)
+    {
+        if (requestedSnapshot == id) return;
+        requestedSnapshot = id;
+        latest = null;
+        if (id is not null) bridge?.SetFeeds([]);
+    }
+
+    public void ShowSnapshot(Guid id, Stream stream)
+    {
+        if (requestedSnapshot != id) return;
+        using var decoded = Image.FromStream(stream);
+        var next = new Bitmap(decoded);
+        var previous = stillImage.Image;
+        stillImage.Image = next;
+        previous?.Dispose();
+        DisplayedSnapshot = id;
+        playbackError.Visible = false;
+        stillImage.Visible = true;
+        stillImage.BringToFront();
+    }
+
+    private void ClearSnapshot()
+    {
+        if (DisplayedSnapshot is null) return;
+        stillImage.Visible = false;
+        var previous = stillImage.Image;
+        stillImage.Image = null;
+        previous?.Dispose();
+        DisplayedSnapshot = null;
+    }
+
     private void UpdateFeed()
     {
         if (latest is { } ticket) bridge?.SetFeeds([new("teacher", "ภาพสดจากผู้ดูแล", ticket.Path, ticket.Token, true)]);
@@ -1066,7 +1130,7 @@ internal sealed class BroadcastWindow : Form
 
     private void ShowPlaybackError(string message)
     {
-        if (IsDisposed || ending) return;
+        if (IsDisposed || ending || stillImage.Visible) return;
         playbackError.Text = message;
         playbackError.Visible = true;
         playbackError.BringToFront();
@@ -1142,5 +1206,11 @@ internal sealed class BroadcastWindow : Form
     {
         ending = true;
         Close();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) ClearSnapshot();
+        base.Dispose(disposing);
     }
 }

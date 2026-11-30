@@ -11,6 +11,7 @@ public static class ProductIdentity
     public const string Setup = Name + " Setup";
     public const string Teacher = Name + " Teacher";
     public const string Student = Name + " Student";
+    public const string StationUpdater = Name + " Update";
     public const string AdministratorRole = "ผู้ดูแล";
     public const string UserRole = "ผู้ใช้";
     public const string TeacherDisplayName = Name + " · " + AdministratorRole;

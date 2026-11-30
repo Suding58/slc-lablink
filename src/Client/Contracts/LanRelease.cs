@@ -12,6 +12,6 @@ public sealed record LanRelease(string Role, string Version, long Bytes, string 
         (DisplayVersion is null || IsThreePartVersion(DisplayVersion)) &&
         Bytes is > 0 and <= MaxBytes && Sha256 is { Length: 64 } && Sha256.All(Uri.IsHexDigit);
 
-    private static bool IsThreePartVersion(string value) => System.Version.TryParse(value, out var version) &&
+    public static bool IsThreePartVersion(string? value) => value is { Length: <= 32 } && System.Version.TryParse(value, out var version) &&
         version.Build >= 0 && version.Revision == -1 && version.ToString(3) == value;
 }

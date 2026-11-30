@@ -285,7 +285,7 @@
                                 <StackPanel Spacing="8">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <Border Classes="glyph-tile mint"><desktop:SolarGlyph Glyph="user-rounded"/></Border>
-                                        <TextBlock Classes="section-title" Text="การเข้าสู่ระบบผู้ใช้"/>
+                                        <TextBlock Classes="section-title" Text="การใช้งานเครื่อง"/>
                                     </StackPanel>
                                     <WrapPanel Classes="actions">
                                         <Button Classes="tool-button" Click="OnStudentAccess" Tag="AllowGuest" HorizontalAlignment="Left" AutomationProperties.Name="อนุญาตเข้าโดยไม่ใส่เลขประจำตัว">
@@ -298,6 +298,18 @@
                                             <StackPanel Orientation="Horizontal" Spacing="7">
                                                 <desktop:SolarGlyph Glyph="logout-2"/>
                                                 <TextBlock Text="สั่งออกจากระบบ…" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="tool-button" Click="OnCloseOpenApps" HorizontalAlignment="Left" AutomationProperties.Name="ปิดโปรแกรมที่เปิดอยู่…">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="close-circle"/>
+                                                <TextBlock Text="ปิดโปรแกรมที่เปิดอยู่…" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="tool-button" Click="OnUpdateProgram" HorizontalAlignment="Left" AutomationProperties.Name="อัปเดตโปรแกรมผ่าน LAN…">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="refresh"/>
+                                                <TextBlock Text="อัปเดตโปรแกรมผ่าน LAN…" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
                                     </WrapPanel>

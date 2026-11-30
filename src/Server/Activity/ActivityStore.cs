@@ -3,7 +3,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Classroom.Server;
 
-sealed record RememberedStation(string? Address, string? Name, DateTimeOffset? LastSeen);
+sealed record RememberedStation(string? Address, string? Name, DateTimeOffset? LastSeen, string? Version, string? Build);
 
 sealed class ActivityStore
 {
@@ -42,7 +42,8 @@ sealed class ActivityStore
         if (exists.ExecuteScalar() is null)
         {
             using var add = Command(connection, """
-                CREATE TABLE connected_stations (device TEXT PRIMARY KEY, address TEXT, name TEXT, last_seen INTEGER);
+                CREATE TABLE connected_stations (device TEXT PRIMARY KEY, address TEXT, name TEXT, last_seen INTEGER,
+                    app_version TEXT, lan_build TEXT);
                 INSERT INTO connected_stations (device)
                 SELECT device FROM activity GROUP BY device;
                 """, migration);
@@ -54,7 +55,7 @@ sealed class ActivityStore
             using (var info = Command(connection, "PRAGMA table_info(connected_stations)", migration))
             using (var rows = info.ExecuteReader())
                 while (rows.Read()) columns.Add(rows.GetString(1));
-            foreach (var name in new[] { "address", "name" })
+            foreach (var name in new[] { "address", "name", "app_version", "lan_build" })
             {
                 if (columns.Contains(name)) continue;
                 using var add = Command(connection, $"ALTER TABLE connected_stations ADD COLUMN {name} TEXT", migration);
@@ -72,13 +73,14 @@ sealed class ActivityStore
     public Dictionary<string, RememberedStation> RememberedStations()
     {
         using var connection = Open();
-        using var command = Command(connection, "SELECT device,address,name,last_seen FROM connected_stations");
+        using var command = Command(connection, "SELECT device,address,name,last_seen,app_version,lan_build FROM connected_stations");
         using var rows = command.ExecuteReader();
         var devices = new Dictionary<string, RememberedStation>(StringComparer.Ordinal);
         while (rows.Read())
             devices.Add(rows.GetString(0), new(rows.IsDBNull(1) ? null : rows.GetString(1),
                 rows.IsDBNull(2) ? null : rows.GetString(2),
-                rows.IsDBNull(3) ? null : DateTimeOffset.FromUnixTimeMilliseconds(rows.GetInt64(3))));
+                rows.IsDBNull(3) ? null : DateTimeOffset.FromUnixTimeMilliseconds(rows.GetInt64(3)),
+                rows.IsDBNull(4) ? null : rows.GetString(4), rows.IsDBNull(5) ? null : rows.GetString(5)));
         return devices;
     }
 
@@ -88,13 +90,28 @@ sealed class ActivityStore
         {
             using var connection = Open();
             using var command = Command(connection, """
-                INSERT INTO connected_stations (device,address,name,last_seen) VALUES ($device,$address,$name,$seen)
-                ON CONFLICT(device) DO UPDATE SET address=excluded.address,name=excluded.name,last_seen=excluded.last_seen
+                INSERT INTO connected_stations (device,address,name,last_seen,app_version,lan_build)
+                VALUES ($device,$address,$name,$seen,$version,$build)
+                ON CONFLICT(device) DO UPDATE SET address=excluded.address,name=excluded.name,last_seen=excluded.last_seen,
+                    app_version=excluded.app_version,lan_build=excluded.lan_build
                 """);
             command.Parameters.AddWithValue("$device", device);
             command.Parameters.AddWithValue("$address", (object?)station.Address ?? DBNull.Value);
             command.Parameters.AddWithValue("$name", (object?)station.Name ?? DBNull.Value);
             command.Parameters.AddWithValue("$seen", (object?)station.LastSeen?.ToUnixTimeMilliseconds() ?? DBNull.Value);
+            command.Parameters.AddWithValue("$version", (object?)station.Version ?? DBNull.Value);
+            command.Parameters.AddWithValue("$build", (object?)station.Build ?? DBNull.Value);
+            command.ExecuteNonQuery();
+        }
+    }
+
+    public void ForgetStation(string device)
+    {
+        lock (writer)
+        {
+            using var connection = Open();
+            using var command = Command(connection, "DELETE FROM connected_stations WHERE device=$device");
+            command.Parameters.AddWithValue("$device", device);
             command.ExecuteNonQuery();
         }
     }

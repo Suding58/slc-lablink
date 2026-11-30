@@ -16,19 +16,29 @@ internal static class LanReleases
              (!IPAddress.IsLoopback(remote) && !remote.Equals(connection.LocalIpAddress))))
             return Results.Unauthorized();
 
-        var directory = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(School.ConfigPath))!, "updates", role);
-        var manifestPath = Path.Combine(directory, "release.json");
-        if (!File.Exists(manifestPath)) return Results.NotFound();
-        LanRelease? release;
-        try { release = JsonSerializer.Deserialize<LanRelease>(File.ReadAllText(manifestPath), Config.Json); }
-        catch (Exception error) when (error is IOException or JsonException) { return Results.StatusCode(503); }
-        if (release is null || !release.IsValid(role)) return Results.StatusCode(503);
-
-        var package = Path.Combine(directory, release.Version + ".zip");
-        if (!File.Exists(package) || new FileInfo(package).Length != release.Bytes) return Results.StatusCode(503);
+        var (release, package, status) = Read(role);
+        if (release is null) return Results.StatusCode(status);
         if (requestedVersion is null) return Results.Json(release, Config.Json);
         return requestedVersion == release.Version
-            ? Results.File(package, "application/zip", enableRangeProcessing: true)
+            ? Results.File(package!, "application/zip", enableRangeProcessing: true)
             : Results.NotFound();
+    }
+
+    internal static LanRelease? Current(string role) => Read(role).Release;
+
+    private static (LanRelease? Release, string? Package, int Status) Read(string role)
+    {
+        var directory = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(School.ConfigPath))!, "updates", role);
+        var manifestPath = Path.Combine(directory, "release.json");
+        if (!File.Exists(manifestPath)) return (null, null, 404);
+        try
+        {
+            var release = JsonSerializer.Deserialize<LanRelease>(File.ReadAllText(manifestPath), Config.Json);
+            if (release is null || !release.IsValid(role)) return (null, null, 503);
+            var package = Path.Combine(directory, release.Version + ".zip");
+            return new FileInfo(package).Length == release.Bytes ? (release, package, 200) : (null, null, 503);
+        }
+        catch (Exception error) when (error is IOException or JsonException or UnauthorizedAccessException)
+        { return (null, null, 503); }
     }
 }

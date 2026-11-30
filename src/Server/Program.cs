@@ -111,6 +111,12 @@ builder.Services.AddReverseProxy().LoadFromMemory(
             var path = location.IsAbsoluteUri ? location.PathAndQuery : location.OriginalString;
             if (path.StartsWith('/') && !path.StartsWith("//"))
                 transform.HttpContext.Response.Headers.Location = "/media" + path;
+            var request = transform.HttpContext.Request;
+            const string broadcastSession = "/teacher/whep/";
+            if (transform.ProxyResponse.StatusCode == HttpStatusCode.Created && HttpMethods.IsPost(request.Method) &&
+                request.Path == "/media/teacher/whep" && path.StartsWith(broadcastSession, StringComparison.Ordinal) &&
+                Guid.TryParseExact(path[broadcastSession.Length..], "D", out var session))
+                transform.HttpContext.RequestServices.GetRequiredService<Room>().RegisterBroadcastReader(MediaBearer(request), session);
         }
         return ValueTask.CompletedTask;
     }));
@@ -290,6 +296,12 @@ teacher.MapGet("/broadcast-fallback", (ClaimsPrincipal principal, Room room) =>
     Results.Ok(room.AcceptsFallback(School.BroadcastPath, Credential(principal))));
 teacher.MapPost("/broadcast-fallback", (HttpContext context, Room room, CancellationToken stop) =>
     ReceiveFallback(context, room, School.BroadcastPath, Credential(context.User), stop));
+teacher.MapPost("/broadcast-snapshot/{id:guid}", async (Guid id, HttpContext context, Room room, CancellationToken stop) =>
+{
+    var bytes = await ReadScreenImage(context.Request, stop);
+    if (bytes is null) return Results.BadRequest();
+    return room.StoreBroadcastSnapshot(Credential(context.User), id, bytes) ? Results.NoContent() : Results.Conflict();
+});
 teacher.MapGet("/history", (string? device, string? student, string? type, DateTimeOffset? since,
     DateTimeOffset? until, ActivityStore activity) => activity.Query(device, student, type, since, until));
 teacher.MapPost("/input/{device}", async (string device, InputAction input, ClaimsPrincipal principal,
@@ -325,6 +337,12 @@ station.MapPost("/workflow/power/report", (PowerReceipt receipt, ClaimsPrincipal
     workflow.ReportPower(Identity(principal), receipt));
 station.MapPost("/fallback-image", (HttpContext context, Room room, CancellationToken stop) =>
     ReceiveFallback(context, room, Identity(context.User), null, stop));
+station.MapGet("/broadcast-snapshot/{id:guid}", (Guid id, HttpContext context, Room room) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return room.ReadBroadcastSnapshot(Identity(context.User), id) is { } bytes
+        ? Results.Bytes(bytes, "image/jpeg") : Results.NotFound();
+});
 station.MapPost("/screen-notices/report", (ScreenNoticeReceipt[] receipts, ClaimsPrincipal principal, ScreenNoticeStore notices) =>
     notices.Report(Identity(principal), Credential(principal), receipts));
 station.MapGet("/tools", (ClaimsPrincipal principal, Management tools) => tools.Take(Identity(principal)));
@@ -352,7 +370,7 @@ station.MapPost("/pulse", (StudentPulse pulse, HttpContext context, Room room, A
         pulse.WebRevision is not null && !BrowserRules.ValidRevision(pulse.WebRevision) ||
         pulse.AppPolicyRevision is not null && !BrowserRules.ValidRevision(pulse.AppPolicyRevision) ||
         (pulse.AppliedLocks & ~StationLocks.All) != 0 || !Enum.IsDefined(pulse.Entry) ||
-        pulse.OutputVolume is < 0 or > 100) return Results.BadRequest();
+        pulse.OutputVolume is < 0 or > 100 || pulse.Version is { } build && !build.IsValid()) return Results.BadRequest();
     var id = Identity(context.User);
     var state = room.Pulse(id, pulse, store.Student(id, pulse.SessionId), context.Connection.RemoteIpAddress);
     return Results.Ok(state with { Notice = pulse.ScreenNotices ? notices.Next(id, Credential(context.User)) : null, RoomName = roomName, Power = pulse.Workflow ? workflow.Pending(id) : null });
@@ -392,9 +410,7 @@ app.MapPost("/api/media/ticket", (MediaRequest request, ClaimsPrincipal principa
 app.MapGet("/api/media/fallback/{path}", async (string path, HttpContext context, Room room) =>
 {
     context.Response.Headers.CacheControl = "no-store";
-    var token = System.Net.Http.Headers.AuthenticationHeaderValue.TryParse(context.Request.Headers.Authorization, out var header) &&
-        header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) ? header.Parameter : null;
-    return await room.RequestFallback(path, token, context);
+    return await room.RequestFallback(path, MediaBearer(context.Request), context);
 });
 app.MapGet("/api/media/cursor/{path}", (string path, HttpContext context, Room room) =>
 {
@@ -420,17 +436,25 @@ await app.RunAsync();
 
 static string Identity(ClaimsPrincipal user) => user.FindFirstValue(ClaimTypes.NameIdentifier)!;
 static string Credential(ClaimsPrincipal user) => user.FindFirstValue("credential")!;
+static string? MediaBearer(HttpRequest request) =>
+    System.Net.Http.Headers.AuthenticationHeaderValue.TryParse(request.Headers.Authorization, out var header) &&
+    header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) ? header.Parameter : null;
 static async Task<IResult> ReceiveFallback(HttpContext context, Room room, string device, string? teacher, CancellationToken stop)
 {
     if (!room.AcceptsFallback(device, teacher)) return Results.NoContent();
-    if (context.Request.ContentLength is not (>= 4 and <= Room.FallbackImageLimit) ||
-        context.Request.ContentType != "image/jpeg") return Results.BadRequest();
-    var bytes = new byte[(int)context.Request.ContentLength.Value];
-    try { await context.Request.Body.ReadExactlyAsync(bytes, stop); }
-    catch (EndOfStreamException) { return Results.BadRequest(); }
-    if (bytes[0] != 0xff || bytes[1] != 0xd8 || bytes[^2] != 0xff || bytes[^1] != 0xd9) return Results.BadRequest();
+    var bytes = await ReadScreenImage(context.Request, stop);
+    if (bytes is null) return Results.BadRequest();
     room.AcceptFallback(device, bytes, teacher);
     return Results.NoContent();
+}
+
+static async Task<byte[]?> ReadScreenImage(HttpRequest request, CancellationToken stop)
+{
+    if (request.ContentLength is not (>= 4 and <= Room.FallbackImageLimit) || request.ContentType != "image/jpeg") return null;
+    var bytes = new byte[(int)request.ContentLength.Value];
+    try { await request.Body.ReadExactlyAsync(bytes, stop); }
+    catch (EndOfStreamException) { return null; }
+    return bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[^2] == 0xff && bytes[^1] == 0xd9 ? bytes : null;
 }
 static bool ValidLogin(Login login) => login.User is { Length: > 0 and <= 80 } &&
     login.Password is { Length: > 0 and <= 256 };

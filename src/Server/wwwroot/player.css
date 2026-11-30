@@ -21,7 +21,9 @@ main{padding:2px 3px 5px}
 #focus video{max-height:62vh}
 .body video{display:block;width:100%;height:100%;aspect-ratio:16/9;object-fit:contain}
 .body video:focus-visible{outline:solid 2px var(--focus);outline-offset:-2px}
-.fallback-image{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--video);pointer-events:none}
+.fallback-image,.snapshot{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:var(--video);pointer-events:none}
+.snapshot-label{position:absolute;top:8px;right:8px;padding:2px 8px;border-radius:12px;
+  background:#132741e8;color:#fff;font-size:12px;pointer-events:none}
 .state{position:absolute;inset:0;display:grid;justify-items:center;align-content:center;gap:4px;pointer-events:none;
   text-align:center;padding:8px;color:inherit}
 .state svg{box-sizing:content-box;width:21px;height:21px;padding:9px;background:var(--watch-bg);color:var(--watch);
@@ -32,10 +34,10 @@ main{padding:2px 3px 5px}
 .live-dot{position:absolute;top:8px;right:8px;box-sizing:border-box;width:23px;height:23px;border-radius:50%;
   border:1px solid #91a5c080;display:grid;place-items:center;background:#132741db}
 .live-dot:after{content:'';width:9px;height:9px;border-radius:50%;background:#ff5169;box-shadow:0 0 0 2px #ff51693b}
-.tile[data-state="waiting"] .body{background:var(--wait-screen)}
+.tile:is([data-state="waiting"],[data-state="disabled"]) .body{background:var(--wait-screen)}
 .tile[data-state="offline"] .body{background:var(--offline-screen)}
 .tile[data-state="offline"] .body video{opacity:0}
-.tile[data-state="offline"] .state svg{background:var(--offline-chip);color:var(--offline-text)}
+.tile:is([data-state="offline"],[data-state="disabled"]) .state svg{background:var(--offline-chip);color:var(--offline-text)}
 .label{padding:6px 8px 6px 10px;background:var(--label);border-top:1px solid var(--line);display:grid;
   grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:7px;min-height:40px}
 .caption,.identity{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

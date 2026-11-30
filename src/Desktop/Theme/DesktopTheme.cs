@@ -140,7 +140,8 @@ public sealed class DesktopTheme
     internal static Control Icon(string name, IBrush color, int size)
     {
         var canvas = new Canvas { Width = 24, Height = 24 };
-        foreach (var shape in Icons.Value[name]) canvas.Children.Add(new IconPath { Data = shape, Fill = color });
+        var shapes = Icons.Value.TryGetValue(name, out var icon) ? icon : Icons.Value["info-circle"];
+        foreach (var shape in shapes) canvas.Children.Add(new IconPath { Data = shape, Fill = color });
         return new Viewbox { Width = size, Height = size, Child = canvas, Stretch = Stretch.Uniform,
             VerticalAlignment = VerticalAlignment.Center };
     }

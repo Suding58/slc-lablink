@@ -139,7 +139,8 @@ internal static partial class Installer
         return release;
     }
 
-    internal static async Task<string?> Update(string role, LanRelease release, Action<InstallProgress> report, bool deferStart = false)
+    internal static async Task<string?> Update(string role, LanRelease release, Action<InstallProgress> report,
+        bool deferStart = false, bool remoteStudent = false)
     {
         if (role == "teacher") RequireAdmin();
         var root = RootFor(role);
@@ -149,7 +150,11 @@ internal static partial class Installer
             Version.Parse(release.Version) <= new Version(installed.ToString(3)))
             throw new InvalidDataException("เลือกได้เฉพาะชุดอัปเดตที่ใหม่กว่ารุ่นปัจจุบัน");
         report(new(5, "กำลังตรวจความพร้อมก่อนอัปเดต"));
-        RequireReadiness(role, null, false);
+        if (remoteStudent)
+        {
+            if (WebViewVersion() is null) throw new InvalidOperationException("ไม่พบ Microsoft Edge WebView2 Runtime");
+        }
+        else RequireReadiness(role, null, false);
         RequireSpace(root, release.Bytes + InstallationBuffer);
         var staging = CreateOperationStage(root);
         var zip = staging + ".zip";
@@ -222,7 +227,7 @@ internal static partial class Installer
                     {
                         report(new(73, "กำลังทดสอบเปิดโปรแกรมเบื้องหลัง"));
                         VerifyAppStartup(role, ExecutableFor(role, App(root)));
-                        if (role == "student") RegisterStudentGuard();
+                        if (role == "student") RegisterStudentGuard(keepProgram: remoteStudent);
                         else EnableTeacherDiscovery();
                         report(new(87, "กำลังตรวจทางลัดโปรแกรม"));
                         shortcutWarning = UpdateShortcuts(role);

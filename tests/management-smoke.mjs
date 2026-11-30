@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -77,14 +77,50 @@ try {
     await call('/api/station/tools' + path, { token, ...args });
   const ping = async token => await call('/api/station/pulse', {
     token, body: { video: false, management: true, webManagement: true, entry: token === one ? 1 : 0,
-      wallpaperTools: token === one, signOutTools: token === one }
+      wallpaperTools: token === one, signOutTools: token === one, closeOpenAppsTools: token === one }
   });
+  await Promise.all(tokens.map(ping));
+  const studentVersion = (display, build) => ({ display, build, remoteUpdate: true });
+  const buildPulse = (token, stationName, version) => call('/api/station/pulse', {
+    token, body: { video: false, management: true, stationName, version }
+  });
+  await buildPulse(one, 'PC07', studentVersion('1.0.1', '1.6.71'));
+  await buildPulse(two, 'PC06', studentVersion('1.0.2', '1.6.72'));
+  const named = await (await call('/api/teacher/desks', { token: teacher })).json();
+  assert.deepEqual(named.map(item => [item.id, item.name, item.version.display]),
+    [['pc01', 'PC07', '1.0.1'], ['pc02', 'PC06', '1.0.2']]);
+  const publication = join(lab, 'updates', 'student');
+  const packageBytes = Buffer.from('package manifest fixture');
+  await mkdir(publication, { recursive: true });
+  await writeFile(join(publication, '1.6.72.zip'), packageBytes);
+  await writeFile(join(publication, 'release.json'), JSON.stringify({
+    role: 'student', version: '1.6.72', displayVersion: '1.0.2', bytes: packageBytes.length,
+    sha256: createHash('sha256').update(packageBytes).digest('hex')
+  }));
+  const update = { devices: ['pc01', 'pc02'], kind: 13 };
+  await tap('action', { token: one, body: update, code: 403 });
+  await tap('action', { body: { ...update, text: '1.2.3' }, code: 400 });
+  await tap('action', { body: update });
+  await tap('action', { body: { devices: ['pc01'], kind: 13 } });
+  assert.deepEqual((await (await desk(two)).json()).tasks, []);
+  const queuedUpdate = (await (await desk(one)).json()).tasks;
+  assert.equal(queuedUpdate.length, 1);
+  assert.equal(queuedUpdate[0].kind, 13);
+  assert.equal(queuedUpdate[0].text, '1.6.72');
+  assert.deepEqual((await (await desk(one)).json()).tasks, []);
+  await desk(two, '/report', { body: { id: queuedUpdate[0].id, success: true, message: 'wrong station' }, code: 400 });
+  await desk(one, '/report', { body: { id: queuedUpdate[0].id, success: true, message: 'installed v1.0.2' }, code: 204 });
+  await buildPulse(one, 'PC07', studentVersion('1.0.2', '1.6.72'));
+  const updated = (await (await tap('recent')).json()).filter(item => item.action === 'UpdateProgram');
+  assert.ok(updated.some(item => item.device === 'pc02' && item.status === 'done' && item.detail.includes('1.0.2')));
+  assert.ok(updated.some(item => item.device === 'pc01' && item.status === 'done' && item.id === queuedUpdate[0].id));
+  console.log('PASS chosen station names, reported versions, administrator-only LAN updates, scoped receipts and duplicate prevention');
   await Promise.all(tokens.map(ping));
   await tap('recent', { token: one, code: 403 });
   const noticePath = '/api/teacher/screen-notices';
   const viewNotice = async (token, enabled = true) => (await (await call('/api/station/pulse', {
     token, body: { video: false, management: true, screenNotices: enabled, entry: token === one ? 1 : 0,
-      wallpaperTools: token === one, signOutTools: token === one }
+      wallpaperTools: token === one, signOutTools: token === one, closeOpenAppsTools: token === one }
   })).json()).notice;
   const submitNotice = async (body, code = 200) => await call(noticePath, { token: teacher, body, code });
   const reportNotice = async (token, id, stage, code = 204) =>
@@ -123,7 +159,7 @@ try {
   await reportNotice(one, taskMessage.id, 2);
   await reportNotice(two, urgent.id, 1);
   await tap('action', { body: { devices: ['pc01', 'pc03'], kind: 5, value: 35 } });
-  let batchRows = await (await tap('recent')).json();
+  let batchRows = (await (await tap('recent')).json()).filter(row => row.action === 'SetVolume');
   assert.equal(batchRows.length, 2);
   assert.equal(batchRows[0].batch, batchRows[1].batch);
   assert.equal(batchRows.find(row => row.device === 'pc03').status, 'offline');
@@ -145,7 +181,9 @@ try {
   await tap('action', { body: { devices: ['pc01', 'pc02'], kind: 9 } });
   assert.equal((await (await desk(one)).json()).tasks[0].kind, 9);
   assert.deepEqual((await (await desk(two)).json()).tasks, []);
-  await call('/api/station/pulse', { token: one, body: { video: false, management: true, entry: 3, signOutTools: true } });
+  await call('/api/station/pulse', { token: one, body: {
+    video: false, management: true, entry: 3, signOutTools: true, closeOpenAppsTools: true
+  } });
   const guest = (await (await call('/api/teacher/desks', { token: teacher })).json()).find(desk => desk.id === 'pc01');
   assert.equal(guest.entry, 3);
   assert.equal(guest.student, null);
@@ -157,6 +195,16 @@ try {
   assert.deepEqual((await (await desk(two)).json()).tasks, []);
   await desk(one, '/report', { code: 204, body: { id: signOut.id, success: true, message: 'signed out' } });
   assert.ok((await (await tap('recent')).json()).some(item => item.action === 'SignOut' && item.device === 'pc02' && item.status === 'failed'));
+  await tap('action', { token: one, body: { devices: ['pc01'], kind: 12 }, code: 403 });
+  await tap('action', { body: { devices: ['pc01'], kind: 12, text: 'chrome' }, code: 400 });
+  await tap('action', { body: { devices: ['pc01', 'pc02'], kind: 12 } });
+  const closeApps = (await (await desk(one)).json()).tasks.find(task => task.kind === 12);
+  assert.ok(closeApps, 'Compatible station receives the close-open-apps command');
+  assert.ok(!(await (await desk(two)).json()).tasks.some(task => task.kind === 12), 'An older station receives no new command');
+  await desk(one, '/report', { code: 204, body: { id: closeApps.id, success: true, message: 'close requests sent' } });
+  const closeResults = (await (await tap('recent')).json()).filter(item => item.action === 'CloseOpenApps');
+  assert.ok(closeResults.some(item => item.device === 'pc01' && item.status === 'done'));
+  assert.ok(closeResults.some(item => item.device === 'pc02' && item.status === 'failed'));
   await ping(one);
   assert.equal((await (await tap('web-status')).json()).find(row => row.device === 'pc01').status, 'pending');
   await call('/api/station/pulse', {

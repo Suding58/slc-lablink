@@ -181,9 +181,11 @@ public partial class MainWindow
         if (api is not { Token: not null } service) return;
         using var session = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var stop = session.Token;
+        string PairedName(StationPairing item) => desks.FirstOrDefault(desk => desk.Id == item.DeviceId)?.Name
+            ?? item.AdministratorName ?? item.DeviceId.ToUpperInvariant();
         var list = new ListBox { MinHeight = 90, MaxHeight = 250 };
         list.ItemTemplate = new FuncDataTemplate<StationPairing>((item, _) => item is null ? null :
-            Row(10, DeviceMark(online: true), Column(2, theme.Text(item.DeviceId.ToUpperInvariant(), 16, bold: true),
+            Row(10, DeviceMark(online: true), Column(2, theme.Text(PairedName(item), 16, bold: true),
                 theme.Text(item.PairedAt is { } time ? $"{item.Address} · {time.ToLocalTime():g}" : "เครื่องที่เชื่อมต่อจากรุ่นเดิม",
                     13, theme.Muted))));
         var status = theme.Text("กำลังอ่านรายการ…", 14, theme.Muted);
@@ -202,7 +204,7 @@ public partial class MainWindow
                 var selected = (list.SelectedItem as StationPairing)?.PairingId;
                 var items = await service.Get<StationPairing[]>("api/teacher/pairings", stop);
                 if (stop.IsCancellationRequested) return;
-                list.ItemsSource = items;
+                list.ItemsSource = items.OrderBy(PairedName, StringComparer.CurrentCultureIgnoreCase).ToArray();
                 list.SelectedItem = items.FirstOrDefault(item => item.PairingId == selected);
                 status.Text = message ?? (items.Length == 0 ? "ยังไม่มีเครื่องที่จับคู่" : $"จับคู่แล้ว {items.Length} เครื่อง");
             }
@@ -224,7 +226,7 @@ public partial class MainWindow
         release.Click += async (_, _) =>
         {
             if (list.SelectedItem is not StationPairing item) return;
-            var id = item.DeviceId.ToUpperInvariant();
+            var id = PairedName(item);
             var yes = theme.Action("ยืนยันการยกเลิก", "check-circle", true);
             var no = theme.Action("ย้อนกลับ", "alt-arrow-left");
             var confirm = Dialog($"ยกเลิกการจับคู่ {id}", Column(12, theme.Text($"ยกเลิกการจับคู่ {id} หรือไม่", 23, bold: true),

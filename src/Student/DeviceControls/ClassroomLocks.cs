@@ -13,6 +13,7 @@ internal sealed class ClassroomLocks : IDisposable
     private readonly HookCallback keyboardCallback;
     private long expiresAt;
     private StationLocks restore;
+    private bool presenting;
     public bool Timed { get; private set; }
     private nint mouse;
     private nint keyboard;
@@ -25,7 +26,8 @@ internal sealed class ClassroomLocks : IDisposable
 
     public StationLocks Applied { get; private set; }
 
-    public void Set(StationLocks requested, int? durationSeconds = null, StationLocks restoreOnExpiry = StationLocks.None)
+    public void Set(StationLocks requested, int? durationSeconds = null, StationLocks restoreOnExpiry = StationLocks.None,
+        bool presentationAboveLock = false)
     {
         if (requested == StationLocks.None)
         {
@@ -33,6 +35,7 @@ internal sealed class ClassroomLocks : IDisposable
             return;
         }
 
+        presenting = presentationAboveLock;
         Timed = durationSeconds is > 0;
         restore = Timed ? restoreOnExpiry : StationLocks.None;
         expiresAt = Environment.TickCount64 + (Timed ? 1000L * durationSeconds!.Value : (long)ConnectionLease.TotalMilliseconds);
@@ -54,7 +57,7 @@ internal sealed class ClassroomLocks : IDisposable
 
     public void Expire()
     {
-        if (Applied != StationLocks.None && Environment.TickCount64 >= expiresAt) Set(restore);
+        if (Applied != StationLocks.None && Environment.TickCount64 >= expiresAt) Set(restore, presentationAboveLock: presenting);
     }
 
     public void RaiseBanners()
@@ -67,6 +70,7 @@ internal sealed class ClassroomLocks : IDisposable
         expiresAt = 0;
         restore = StationLocks.None;
         Timed = false;
+        presenting = false;
         SetHook(ref mouse, MouseHook, mouseCallback, false);
         SetHook(ref keyboard, KeyboardHook, keyboardCallback, false);
         Applied = StationLocks.None;
@@ -91,7 +95,7 @@ internal sealed class ClassroomLocks : IDisposable
         };
         var area = Screen.PrimaryScreen?.WorkingArea ?? SystemInformation.WorkingArea;
         var bounds = screen
-            ? Screen.AllScreens.Select(display => display.Bounds).ToArray()
+            ? Screen.AllScreens.Where(display => !presenting || !display.Primary).Select(display => display.Bounds).ToArray()
             : [RestrictionNotice.BannerBounds(area)];
         if (banners.Select(banner => banner.Bounds).SequenceEqual(bounds) && banners.All(banner => banner.Text == title))
             return;

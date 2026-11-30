@@ -147,7 +147,8 @@ public sealed record DevicePolicyStatus(string Device, string Web, string Apps, 
 public sealed record FirewallReport(bool Applied, bool Failed);
 public enum DeviceAction
 {
-    OpenWeb, OpenApp, Shutdown, Restart, Wake, SetVolume, AdjustVolume, SetMute, ReceiveFile, AllowGuest, SetWallpaper, SignOut
+    OpenWeb, OpenApp, Shutdown, Restart, Wake, SetVolume, AdjustVolume, SetMute, ReceiveFile, AllowGuest, SetWallpaper, SignOut,
+    CloseOpenApps, UpdateProgram
 }
 public sealed record ActionRequest(string[] Devices, DeviceAction Kind, string? Text = null, int? Value = null);
 public sealed record PolicyRequest(string[] Devices, AccessSettings? Settings = null, bool WebOnly = false,

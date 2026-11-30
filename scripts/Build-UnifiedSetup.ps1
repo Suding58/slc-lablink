@@ -52,6 +52,14 @@ Publish 'WebFirewall' (Join-Path $stage 'firewall')
 $teacher = Join-Path $stage 'payload-Teacher'
 $student = Join-Path $stage 'payload-Student'
 $server = Join-Path $stage 'payload-Server'
+$stationUpdater = Join-Path $stage 'station-updater'
+$updaterArgs = @('publish',(Join-Path $root 'src/UnifiedSetup/Classroom.Setup.csproj'),'-c','Release','-r','win-x64',
+    '--self-contained','true','-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true',
+    '-p:StationUpdater=true',"-p:Version=$Version","-p:LanBuildVersion=$LanBuildVersion",
+    '-p:DebugType=None','-p:DebugSymbols=false','--nologo','-o',$stationUpdater)
+& dotnet @updaterArgs
+if ($LASTEXITCODE -ne 0) { throw 'Build failed for the station LAN updater.' }
+Copy-Item -LiteralPath (Join-Path $stationUpdater 'Classroom.Setup.exe') -Destination (Join-Path $student 'SLC LabLink Update.exe') -Force
 $media = Join-Path $stage 'media'
 $bundle = Join-Path $stage 'embedded'
 New-Item -ItemType Directory -Path $media,$bundle -Force | Out-Null

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pipeline } from 'node:stream';
@@ -5,13 +6,14 @@ import tailwindcss from '@tailwindcss/vite';
 import { defineConfig } from 'vite';
 
 function localInstaller() {
-  const name = 'SLC LabLink Setup 1.0.0.exe';
+  const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+  const name = `SLC LabLink Setup ${version}.exe`;
   const file = resolve(import.meta.dirname, '.local-downloads', name);
   return {
     name: 'slc-local-installer',
     configureServer(server) {
       server.middlewares.use(async (request, response, next) => {
-        if (request.url !== '/downloads/slc-lablink-setup-1.0.0.exe') return next();
+        if (request.url !== `/downloads/slc-lablink-setup-${version}.exe`) return next();
         if (request.method !== 'GET' && request.method !== 'HEAD') {
           response.writeHead(405, { Allow: 'GET, HEAD' }).end();
           return;

@@ -16,6 +16,8 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
     private readonly DesktopWallpaper wallpaper = new(storage);
     private readonly InstalledPrograms programs = new();
     private bool busy;
+    private static readonly string Updater = Path.Combine(AppContext.BaseDirectory, ProductIdentity.StationUpdater + ".exe");
+    internal static bool CanUpdate => File.Exists(Updater);
     private int generation;
     private TaskReport? pendingReport;
     private readonly string webLeasePath = Path.Combine(storage, "web-lease.json");
@@ -72,6 +74,7 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
             foreach (var task in response.Tasks)
             {
                 pendingReport = await Run(task, stop);
+                if (pendingReport is null) continue;
                 await api.Post("api/station/tools/report", pendingReport, stop);
                 pendingReport = null;
             }
@@ -123,10 +126,30 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
         policyChanged();
     }
 
-    private async Task<TaskReport> Run(DeviceTask task, CancellationToken stop)
+    private async Task<TaskReport?> Run(DeviceTask task, CancellationToken stop)
     {
         try
         {
+            if (task.Kind == DeviceAction.UpdateProgram)
+            {
+                if (!LanRelease.IsThreePartVersion(task.Text) || api.Origin.Scheme != "https" || !CanUpdate)
+                    throw new InvalidOperationException("เครื่องนี้ยังไม่พร้อมอัปเดตผ่าน LAN");
+                var worker = Path.Combine(Path.GetTempPath(), ProductIdentity.StationUpdater + " Worker.exe");
+                File.Copy(Updater, worker, overwrite: true);
+                var launch = new ProcessStartInfo(worker) { UseShellExecute = false, CreateNoWindow = true };
+                launch.ArgumentList.Add(task.Id.ToString("D"));
+                launch.ArgumentList.Add(task.Text!);
+                using var process = Process.Start(launch) ?? throw new InvalidOperationException("เปิดตัวช่วยอัปเดตไม่สำเร็จ");
+                return null;
+            }
+            if (task.Kind == DeviceAction.CloseOpenApps)
+            {
+                var (requested, failed) = OpenApplicationWindows.RequestClose(stop);
+                var message = failed > 0 ? $"ส่งคำขอปิด {requested} หน้าต่าง · Windows ไม่รับอีก {failed} หน้าต่าง"
+                    : requested > 0 ? $"ส่งคำขอปิดแล้ว {requested} หน้าต่าง · บางโปรแกรมอาจรอให้บันทึกงาน"
+                    : "ไม่มีหน้าต่างโปรแกรมที่เปิดอยู่";
+                return new TaskReport(task.Id, failed == 0, message);
+            }
             var detail = task.Kind switch
             {
                 DeviceAction.ReceiveFile => await Receive(task, stop),

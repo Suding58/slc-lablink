@@ -425,13 +425,14 @@ internal static partial class Installer
         }
     }
 
-    private static void RegisterStudentGuard(bool replaceProgram = false)
+    private static void RegisterStudentGuard(bool replaceProgram = false, bool keepProgram = false)
     {
         var guard = Path.Combine(StudentRoot, ProductIdentity.Supervisor + ".exe");
         bool existing = File.Exists(guard);
-        if (replaceProgram || !existing ||
+        if (keepProgram && !existing) throw new IOException("ไม่พบโปรแกรมเริ่มอัตโนมัติของเครื่องผู้ใช้");
+        if (!keepProgram && (replaceProgram || !existing ||
             !Version.TryParse(FileVersionInfo.GetVersionInfo(guard).FileVersion, out var current) ||
-            current < new Version(BundleBuildVersion.ToString(3) + ".0"))
+            current < new Version(BundleBuildVersion.ToString(3) + ".0")))
         {
             var temporary = guard + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try

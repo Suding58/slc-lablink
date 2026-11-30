@@ -18,11 +18,11 @@ public partial class MainWindow
 
     private async Task UpdateBroadcastFallback(ClassroomApi service, string credential)
     {
-        if (!broadcast || broadcastFallbackUnsupported) return;
+        if (!BroadcastLives || broadcastFallbackUnsupported) return;
         try
         {
             var requested = await service.Get<bool>("api/teacher/broadcast-fallback", lifetime.Token);
-            if (closing || !broadcast || credential != service.Token) return;
+            if (closing || !BroadcastLives || credential != service.Token) return;
             if (!requested) { StopBroadcastFallback(); return; }
             if (broadcastFallback is not null) return;
             var worker = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -41,7 +41,7 @@ public partial class MainWindow
         {
             await foreach (var frame in JpegScreenCapture.Read(captureExecutable, window, stop))
             {
-                if (!broadcast || service.Token != credential) break;
+                if (!BroadcastLives || service.Token != credential) break;
                 await service.PostImage("api/teacher/broadcast-fallback", frame, stop);
                 fallbackSentAt = DateTimeOffset.UtcNow;
             }

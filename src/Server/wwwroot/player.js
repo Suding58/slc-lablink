@@ -19,6 +19,25 @@ function isStationViewer(feed) {
   return feed.spec.focus && feed.spec.id !== 'teacher';
 }
 
+function waitingState(feed) {
+  return !feed.spec.focus && feed.snapshot?.width ? 'cached' : feed.hadImage ? 'stale' : 'waiting';
+}
+
+function rememberFrame(feed, source, width, height) {
+  if (feed.spec.focus || !feed.snapshot || !width || !height) return;
+  const now = performance.now();
+  if (now < feed.nextSnapshot) return;
+  const scale = Math.min(1, 480 / Math.max(width, height));
+  const w = Math.max(1, Math.round(width * scale));
+  const h = Math.max(1, Math.round(height * scale));
+  if (feed.snapshot.width !== w || feed.snapshot.height !== h) {
+    feed.snapshot.width = w;
+    feed.snapshot.height = h;
+  }
+  feed.snapshot.getContext('2d', { alpha: false }).drawImage(source, 0, 0, w, h);
+  feed.nextSnapshot = now + 800;
+}
+
 function state(feed, value) {
   const changed = feed.state !== value;
   feed.state = value;
@@ -28,18 +47,23 @@ function state(feed, value) {
   feed.liveDot.hidden = !hasImage;
   feed.liveDot.title = value === 'fallback' ? 'กำลังแสดงภาพสำรอง' : 'กำลังแสดงภาพสด';
   feed.liveDot.setAttribute('aria-label', feed.liveDot.title);
+  if (feed.snapshot) {
+    feed.snapshot.hidden = value !== 'cached';
+    feed.snapshotLabel.hidden = feed.snapshot.hidden;
+  }
   drawCursor(feed);
-  feed.badge.hidden = hasImage;
-  if (!hasImage) {
+  feed.badge.hidden = hasImage || value === 'cached';
+  if (!feed.badge.hidden) {
     const offline = value === 'offline';
     const stale = value === 'stale';
+    const disabled = value === 'disabled';
     const focused = feed.spec.focus && viewerStatus;
-    feed.badge.dataset.tone = focused ? viewerStatus.tone : offline ? 'offline' : 'waiting';
-    feed.badgeIcon.firstElementChild.setAttribute('href', 'player-menu-icons.svg#' + (offline ? 'monitor-off' : 'clock-circle'));
+    feed.badge.dataset.tone = focused ? viewerStatus.tone : offline || disabled ? 'offline' : 'waiting';
+    feed.badgeIcon.firstElementChild.setAttribute('href', 'player-menu-icons.svg#' + (offline || disabled ? 'monitor-off' : 'clock-circle'));
     feed.badgeTitle.textContent = focused ? viewerStatus.title : offline ? 'เครื่องออฟไลน์' :
-      stale ? 'ออนไลน์ · ภาพหยุดอัปเดต' : 'ออนไลน์ · รอภาพ';
+      disabled ? 'ปิดภาพสด' : stale ? 'ออนไลน์ · ภาพหยุดอัปเดต' : 'ออนไลน์ · รอภาพ';
     feed.badgeDetail.textContent = focused ? viewerStatus.detail :
-      offline ? feed.spec.lastSeenLabel ?? '' : feed.spec.captureError ??
+      offline ? feed.spec.lastSeenLabel ?? '' : disabled ? '' : feed.spec.captureError ??
       (stale ? 'เคยได้รับภาพแล้ว กำลังลองเชื่อมต่อภาพใหม่' : 'ยังไม่ได้รับภาพจากเครื่องนี้');
   }
   if (changed) post({ kind: 'state', id: feed.spec.id, state: value });
@@ -85,13 +109,12 @@ function disposeConnection(feed) {
   feed.stats = null;
   feed.video.srcObject = null;
   feed.reportedSize = '';
-  if (feed.session) {
-    void fetch(feed.session, {
-      method: 'DELETE',
-      headers: { Authorization: 'Bearer ' + feed.spec.token }
-    }).catch(() => {});
-    feed.session = null;
-  }
+  if (feed.session) closeMediaSession(feed.session);
+  feed.session = null;
+}
+
+function closeMediaSession({ url, token }) {
+  void fetch(url, { method: 'DELETE', headers: { Authorization: 'Bearer ' + token } }).catch(() => {});
 }
 
 async function waitForIce(pc, signal) {
@@ -114,8 +137,9 @@ async function waitForIce(pc, signal) {
 }
 
 async function connect(feed) {
-  if (feed.closed || feed.spec.offline || feed.pc || feed.retry || !feed.spec.path || !feed.spec.token) return;
-  if (!feed.imageUrl) state(feed, feed.hadImage ? 'stale' : 'waiting');
+  const { path, token, offline, paused } = feed.spec;
+  if (feed.closed || offline || paused || feed.pc || feed.retry || !path || !token) return;
+  if (!feed.imageUrl) state(feed, waitingState(feed));
   const pc = new RTCPeerConnection();
   const cancel = new AbortController();
   const timeout = setTimeout(() => cancel.abort(), 7000);
@@ -140,9 +164,9 @@ async function connect(feed) {
     });
     await pc.setLocalDescription(await pc.createOffer());
     await waitForIce(pc, cancel.signal);
-    const response = await fetch('/media/' + encodeURIComponent(feed.spec.path) + '/whep', {
+    const response = await fetch('/media/' + encodeURIComponent(path) + '/whep', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/sdp', Authorization: 'Bearer ' + feed.spec.token },
+      headers: { 'Content-Type': 'application/sdp', Authorization: 'Bearer ' + token },
       body: pc.localDescription.sdp,
       signal: cancel.signal
     });
@@ -152,13 +176,20 @@ async function connect(feed) {
     }
     const session = new URL(response.headers.get('Location') ?? '/', location.origin);
     if (session.origin !== location.origin ||
-        !session.pathname.startsWith('/media/' + feed.spec.path + '/whep/'))
+        !session.pathname.startsWith('/media/' + path + '/whep/'))
       throw new Error('Invalid media session address');
-    feed.session = session.href;
+    const mediaSession = { url: session.href, token };
+    if (feed.pc !== pc) {
+      closeMediaSession(mediaSession);
+      return;
+    }
+    feed.session = mediaSession;
     await pc.setRemoteDescription({ type: 'answer', sdp: await response.text() });
   } catch (error) {
-    feed.node.dataset.error = error.message;
-    if (!feed.closed && feed.pc === pc) retry(feed, awaitingPublisher && isStationViewer(feed) ? 400 : 1300);
+    if (!feed.closed && feed.pc === pc) {
+      feed.node.dataset.error = error.message;
+      retry(feed, awaitingPublisher && isStationViewer(feed) ? 400 : 1300);
+    }
   } finally {
     clearTimeout(timeout);
   }
@@ -170,7 +201,7 @@ function retry(feed, delay = 1300) {
     feed.waitingSince = performance.now() - (isStationViewer(feed) ? 650 : 0);
     feed.nextFallbackPoll = 0;
   }
-  if (!feed.imageUrl) state(feed, feed.hadImage ? 'stale' : 'waiting');
+  if (!feed.imageUrl) state(feed, waitingState(feed));
   if (!feed.retry && !feed.closed) feed.retry = setTimeout(() => {
     feed.retry = null;
     void connect(feed);
@@ -182,6 +213,7 @@ function reportFrame(feed) {
   if (feed.pc) {
     feed.lastFrame = performance.now();
     feed.hadImage = true;
+    rememberFrame(feed, feed.video, feed.video.videoWidth, feed.video.videoHeight);
     clearFallback(feed);
     if (feed.state !== 'live') {
       state(feed, 'live');
@@ -206,9 +238,9 @@ async function pollFallback(feed) {
   const focusedStation = isStationViewer(feed);
   if (feed.state === 'fallback' && now - feed.fallbackAt > 2200) {
     clearFallback(feed);
-    state(feed, 'stale');
+    state(feed, waitingState(feed));
   }
-  if (feed.closed || feed.spec.offline || !(feed.spec.path === 'teacher' || feed.spec.path.startsWith('desk-')) || feed.state === 'live' ||
+  if (feed.closed || feed.spec.offline || feed.spec.paused || !(feed.spec.path === 'teacher' || feed.spec.path.startsWith('desk-')) || feed.state === 'live' ||
       feed.pollingFallback || now - feed.waitingSince < (focusedStation ? 650 : 3900) || now < feed.nextFallbackPoll) return;
   feed.pollingFallback = true;
   feed.nextFallbackPoll = now + (focusedStation ? 25 : 500);
@@ -228,22 +260,20 @@ async function pollFallback(feed) {
     rearm = focusedStation && [200, 204, 304].includes(response.status);
     if (response.status !== 200 || response.headers.get('Content-Type') !== 'image/jpeg') return;
     const frame = await response.blob();
-    if (feed.closed || feed.node.hidden || feed.spec.offline || feed.spec.path !== path || feed.state === 'live') return;
+    if (controller.signal.aborted || feed.closed || feed.node.hidden || feed.spec.offline || feed.spec.paused ||
+        feed.spec.path !== path || feed.state === 'live') return;
     const previous = feed.imageUrl;
     feed.imageUrl = URL.createObjectURL(frame);
     feed.fallbackVersion = response.headers.get('ETag');
     feed.image.src = feed.imageUrl;
-    feed.image.hidden = false;
     feed.fallbackAt = performance.now();
-    feed.hadImage = true;
     if (previous) URL.revokeObjectURL(previous);
-    state(feed, 'fallback');
   } catch (_) {
     if (!controller.signal.aborted) feed.nextFallbackPoll = performance.now() + (focusedStation ? 250 : 1200);
   } finally {
     if (feed.fallbackAbort === controller) feed.fallbackAbort = null;
     feed.pollingFallback = false;
-    if (rearm && !feed.closed && !feed.node.hidden && !document.hidden && feed.state !== 'live')
+    if (rearm && !controller.signal.aborted && !feed.closed && !feed.node.hidden && !document.hidden && feed.state !== 'live')
       setTimeout(() => void pollFallback(feed), Math.max(10, Math.ceil(feed.nextFallbackPoll - performance.now())));
   }
 }
@@ -369,6 +399,17 @@ function create(spec) {
   image.className = 'fallback-image';
   image.alt = '';
   image.hidden = true;
+  const snapshot = spec.focus ? null : document.createElement('canvas');
+  const snapshotLabel = snapshot && document.createElement('span');
+  if (snapshot) {
+    snapshot.width = snapshot.height = 0;
+    snapshot.className = 'snapshot';
+    snapshot.hidden = true;
+    snapshot.setAttribute('aria-hidden', 'true');
+    snapshotLabel.className = 'snapshot-label';
+    snapshotLabel.textContent = 'ภาพล่าสุด';
+    snapshotLabel.hidden = true;
+  }
   const cursor = document.createElement('span');
   cursor.className = 'screen-cursor';
   cursor.setAttribute('aria-hidden', 'true');
@@ -400,11 +441,22 @@ function create(spec) {
   more.className = 'tile-options';
   more.append(playerIcon('menu-dots'));
   label.append(text, more);
-  body.append(video, image, badge, liveDot);
+  body.append(video, image);
+  if (snapshot) body.append(snapshot, snapshotLabel);
+  body.append(badge, liveDot);
   node.append(body, label);
-  const feed = { spec, node, video, image, cursor, badge, badgeIcon, badgeTitle, badgeDetail, liveDot, caption, identity, more,
-    lastFrame: 0, hadImage: false, waitingSince: performance.now(), nextFallbackPoll: 0, nextStats: 0 };
-  image.addEventListener('load', () => sizeVideo(feed));
+  const feed = { spec, node, video, image, snapshot, snapshotLabel, cursor, badge, badgeIcon, badgeTitle, badgeDetail, liveDot,
+    caption, identity, more, lastFrame: 0, hadImage: false, waitingSince: performance.now(), nextFallbackPoll: 0,
+    nextStats: 0, nextSnapshot: 0 };
+  image.addEventListener('load', () => {
+    if (!feed.imageUrl || image.src !== feed.imageUrl || feed.spec.paused) return;
+    rememberFrame(feed, image, image.naturalWidth, image.naturalHeight);
+    feed.fallbackAt = performance.now();
+    feed.hadImage = true;
+    image.hidden = false;
+    state(feed, 'fallback');
+    sizeVideo(feed);
+  });
   more.addEventListener('click', event => {
     event.stopPropagation();
     const rect = more.getBoundingClientRect();
@@ -548,11 +600,27 @@ function update(specs, expanded = false, actualPixels = false) {
     feeds.delete(id);
   }
   for (const spec of specs) {
-    const feed = feeds.get(spec.id) ?? create(spec);
+    let feed = feeds.get(spec.id);
+    if (!feed) feed = create(spec);
     feeds.set(spec.id, feed);
     const captureChanged = Boolean(feed.spec.nativeCapture) !== Boolean(spec.nativeCapture);
     const controlChanged = Boolean(feed.spec.control) !== Boolean(spec.control);
-    if (spec.offline && feed.pc) disposeConnection(feed);
+    const resumed = feed.spec.paused && !spec.paused;
+    if (spec.offline || spec.paused) {
+      if (!spec.offline && !feed.spec.paused && feed.state === 'live' && feed.video.readyState >= 2) {
+        feed.nextSnapshot = 0;
+        rememberFrame(feed, feed.video, feed.video.videoWidth, feed.video.videoHeight);
+      }
+      clearTimeout(feed.retry);
+      feed.retry = null;
+      if (feed.pc) disposeConnection(feed);
+      clearFallback(feed);
+    }
+    if (feed.snapshot && (spec.offline || spec.snapshotKey !== feed.spec.snapshotKey)) {
+      feed.snapshot.width = feed.snapshot.height = 0;
+      feed.nextSnapshot = 0;
+      feed.hadImage = false;
+    }
     feed.spec = spec;
     if (!spec.separateCursor || controlChanged) feed.cursorPoint = null;
     if (!spec.separateCursor) feed.remoteCursor = null;
@@ -569,14 +637,16 @@ function update(specs, expanded = false, actualPixels = false) {
     if (expanded) sizeVideo(feed);
     if (spec.offline) {
       feed.hadImage = false;
-      clearFallback(feed);
       feed.waitingSince = performance.now();
-      if (feed.retry) clearTimeout(feed.retry);
-      feed.retry = null;
       state(feed, 'offline');
+    } else if (spec.paused) {
+      state(feed, spec.imagesHidden ? 'disabled' : waitingState(feed));
     } else {
-      if (feed.state === 'offline' || !feed.state) state(feed, 'waiting');
-      else if (feed.state === 'waiting' || feed.state === 'stale') state(feed, feed.state);
+      if (resumed) {
+        feed.waitingSince = performance.now();
+        feed.nextFallbackPoll = 0;
+      }
+      if (!['live', 'fallback'].includes(feed.state)) state(feed, waitingState(feed));
       if (captureChanged) retry(feed);
       else void connect(feed);
     }
@@ -630,7 +700,7 @@ window.addEventListener('keydown', event => {
 setInterval(() => {
   if (document.hidden) return;
   for (const feed of feeds.values()) {
-    if (feed.node.hidden) continue;
+    if (feed.node.hidden || feed.spec.paused) continue;
     const now = performance.now();
     const focusedStation = isStationViewer(feed);
     const frameTimeout = focusedStation && feed.state === 'live' ? 1800 : 8000;

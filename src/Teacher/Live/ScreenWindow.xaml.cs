@@ -334,7 +334,7 @@ public partial class ScreenWindow : Window
         if (hasImage && live && fps is > 0)
             items.Add(new("monitor", $"{fps} FPS", OnRight: true, HideBelowWidth: 610));
         if (hasImage && live && roundTripMs is >= 0)
-            items.Add(new("globe", $"RTT {roundTripMs} ms", OnRight: true, HideBelowWidth: 690,
+            items.Add(new("global", $"RTT {roundTripMs} ms", OnRight: true, HideBelowWidth: 690,
                 Detail: "เวลารับส่งข้อมูลไป–กลับของการเชื่อมต่อ WebRTC"));
         strip.Set(items.ToArray());
     }

@@ -22,7 +22,7 @@ public partial class MainWindow
             return;
         }
 
-        var id = desk.Id.ToUpperInvariant();
+        var id = desk.Name;
         var name = theme.Input("ชื่อแสดงของเครื่อง", "เช่น โต๊ะหน้าห้อง 01");
         name.Text = desk.StationName;
         name.MaxLength = StationEnrollment.MaxStationNameLength;

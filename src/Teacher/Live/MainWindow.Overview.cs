@@ -31,11 +31,13 @@ public partial class MainWindow
     private readonly Border overviewRailHeader = new();
     private readonly TextBlock overviewTotals = new();
     private readonly StackPanel overviewBadges = Row(7);
+    private readonly CheckBox overviewImages = new() { Content = "แสดงภาพสด", IsChecked = true };
     private readonly Dictionary<string, string> overviewFrames = new(StringComparer.Ordinal);
     private readonly RadioButton[] overviewFilters = new RadioButton[3];
     private int overviewFilter;
     private string? overviewSelected;
     private bool updatingOverviewSelection;
+    private bool OverviewStreaming => overviewImages.IsChecked == true && WindowState != WindowState.Minimized;
 
     private void InitializeOverview()
     {
@@ -54,10 +56,23 @@ public partial class MainWindow
         };
         DeskSearch.TextChanged += (_, _) => RefreshDeskList();
         DeskSort.SelectionChanged += (_, _) => RefreshDeskList();
+        overviewImages.IsCheckedChanged += (_, _) =>
+        {
+            RefreshDeskList();
+            UpdateOverviewStreaming();
+        };
+        ToolTip.SetTip(overviewImages, "เปิดหรือปิดภาพตัวอย่างในกริด");
         DeskGridSize.PropertyChanged += (_, args) =>
         {
             if (args.Property == Slider.ValueProperty) SendOverviewOptions();
         };
+    }
+
+    private void UpdateOverviewStreaming()
+    {
+        if (api?.Token is null || closing) return;
+        playerBridge?.SetFeeds(OverviewFeeds());
+        _ = Refresh();
     }
 
     private void SendOverviewOptions() => playerBridge?.SetOverview(visibleDeskIds, (int)DeskGridSize.Value,
@@ -78,27 +93,36 @@ public partial class MainWindow
             Label = desk.Name, Focus = false, Control = false, Offline = !desk.Online, Address = desk.Address,
             IdentityLabel = desk.Online ? OverviewUser(desk) : null,
             LastSeenLabel = desk.LastSeen is { } seen ? $"เชื่อมต่อล่าสุด {seen.ToLocalTime():dd/MM HH:mm}" : null,
-            CaptureError = desk.VideoError
+            CaptureError = desk.VideoError, Paused = !OverviewStreaming, ImagesHidden = overviewImages.IsChecked != true,
+            SnapshotKey = $"{desk.PairingId:N}:{desk.Student}:{desk.Entry}"
         }).ToArray();
 
-    private string OverviewState(Desk desk) => !desk.Online ? "offline" : overviewFrames.GetValueOrDefault(desk.Id) switch
+    private string OverviewState(Desk desk)
     {
-        "live" or "fallback" => "live",
-        "stale" => "stale",
-        _ => "waiting"
-    };
+        if (!desk.Online) return "offline";
+        if (overviewImages.IsChecked != true) return "disabled";
+        return overviewFrames.GetValueOrDefault(desk.Id) switch
+        {
+            "live" or "fallback" => "live",
+            "cached" => "cached",
+            "stale" => "stale",
+            _ => "waiting"
+        };
+    }
 
     private static string OverviewStatusText(string state) => state switch
     {
         "live" => "ภาพสด",
         "waiting" => "รอภาพ",
+        "cached" => "ภาพล่าสุด",
+        "disabled" => "ปิดภาพสด",
         "stale" => "ภาพค้าง",
         _ => "ออฟไลน์"
     };
 
     private void UpdateOverviewFrame(string id, string? state)
     {
-        if (state is not ("live" or "fallback" or "waiting" or "stale" or "offline") ||
+        if (state is not ("live" or "fallback" or "waiting" or "stale" or "cached" or "disabled" or "offline") ||
             !desks.Any(desk => desk.Id == id) || overviewFrames.GetValueOrDefault(id) == state) return;
         overviewFrames[id] = state;
         RefreshDeskList();
@@ -142,7 +166,7 @@ public partial class MainWindow
         identity.TextWrapping = TextWrapping.NoWrap;
         identity.TextTrimming = TextTrimming.CharacterEllipsis;
         Put(row, DeviceMark(item.Online), 0);
-        Put(row, Column(1, theme.Text(item.Id.ToUpperInvariant(), 14, bold: true), identity), 1);
+        Put(row, Column(1, theme.Text(item.Name, 14, bold: true), identity), 1);
         Put(row, OverviewBadge(item.State, OverviewStatusText(item.State)), 2);
         ToolTip.SetTip(row, $"{item.Name} · {item.Description}");
         return row;
@@ -154,7 +178,7 @@ public partial class MainWindow
         var (background, ink, icon) = state switch
         {
             "live" => (dark ? "#4A2F45" : "#FFEDF1", dark ? "#FFADBA" : "#A52B43", ""),
-            "waiting" => (dark ? "#4D3A25" : "#FFF0DA", dark ? "#FFD29A" : "#8D510D", "clock-circle"),
+            "waiting" or "cached" => (dark ? "#4D3A25" : "#FFF0DA", dark ? "#FFD29A" : "#8D510D", "clock-circle"),
             "stale" => (dark ? "#54302D" : "#FFEEE9", dark ? "#FFBEB0" : "#983B29", "refresh"),
             _ => (dark ? "#293D58" : "#EAF0F6", dark ? "#BECDE3" : "#4B627D", "monitor-off")
         };
@@ -170,6 +194,7 @@ public partial class MainWindow
     {
         overviewTotals.Text = $"เครื่องที่จับคู่ {desks.Length} เครื่อง";
         var live = desks.Count(desk => OverviewState(desk) == "live");
+        var cached = desks.Count(desk => OverviewState(desk) == "cached");
         var stale = desks.Count(desk => OverviewState(desk) == "stale");
         var online = desks.Count(desk => desk.Online);
         var offline = desks.Length - online;
@@ -179,13 +204,19 @@ public partial class MainWindow
             overviewFilters[1].Content = $"ออนไลน์ {online}";
             overviewFilters[2].Content = $"ออฟไลน์ {offline}";
         }
-        var counts = new[] { live, online - live - stale, stale, offline };
+        var imagesEnabled = overviewImages.IsChecked == true;
+        var waiting = online - live - stale - cached;
+        var counts = new[] { live, waiting, cached, stale, offline, imagesEnabled ? 1 : 0 };
         if (overviewCounts.SequenceEqual(counts) && overviewBadges.Children.Count > 0) return;
         overviewCounts = counts;
         overviewBadges.Children.Clear();
-        overviewBadges.Children.Add(OverviewBadge("live", $"ภาพสด {live}"));
-        overviewBadges.Children.Add(OverviewBadge("waiting", $"รอภาพ {online - live - stale}"));
-        if (stale > 0) overviewBadges.Children.Add(OverviewBadge("stale", $"ภาพค้าง {stale}"));
+        if (imagesEnabled)
+        {
+            overviewBadges.Children.Add(OverviewBadge("live", $"ภาพสด {live}"));
+            overviewBadges.Children.Add(OverviewBadge("waiting", $"รอภาพ {waiting}"));
+            if (cached + stale > 0) overviewBadges.Children.Add(OverviewBadge("cached", $"รออัปเดต {cached + stale}"));
+        }
+        else overviewBadges.Children.Add(OverviewBadge("disabled", "ปิดภาพสด"));
         overviewBadges.Children.Add(OverviewBadge("offline", $"ออฟไลน์ {offline}"));
     }
 
@@ -211,12 +242,15 @@ public partial class MainWindow
         {
             "live" => "ออนไลน์ · ภาพสด",
             "stale" => "ออนไลน์ · เคยได้รับภาพแต่ภาพหยุดอัปเดต",
+            "cached" => "ออนไลน์ · กำลังแสดงภาพล่าสุดที่ได้รับ",
+            "disabled" => "ออนไลน์ · ปิดภาพสดในกริด",
             "waiting" => desk.VideoError ?? "ออนไลน์ · ยังไม่ได้รับภาพ",
             _ => "ออฟไลน์"
         };
         return string.Join(" · ", new[]
         {
-            state, desk.Address, desk.Student is null ? null : desk.StudentLabel(),
+            state, desk.Address, desk.Version is { } version ? $"v{version.Display} · บิลด์ {version.Build}" : "ยังไม่มีข้อมูลเวอร์ชัน",
+            desk.Student is null ? null : desk.StudentLabel(),
             desk.AppliedLocks == StationLocks.None ? null : LockCaption(desk.AppliedLocks),
             desk.Entry == EntryState.Waiting ? "รอใส่เลขประจำตัว" :
                 desk.Entry == EntryState.Guest ? "เข้าโดยไม่ระบุรหัส" : null
@@ -225,7 +259,7 @@ public partial class MainWindow
 
     private void BuildOverviewControls()
     {
-        foreach (var control in new Control[] { DeskSort, DeskGridSize, overviewTotals, DeskSearch, overviewBadges })
+        foreach (var control in new Control[] { DeskSort, DeskGridSize, overviewTotals, DeskSearch, overviewBadges, overviewImages })
             if (control.Parent is Panel panel) panel.Children.Remove(control);
         var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 9 };
         overviewTotals.Foreground = Paint(theme.Muted);
@@ -255,7 +289,7 @@ public partial class MainWindow
             Put(filters, filter, i);
         }
         overviewRailHeader.Child = Column(8, Row(8, IconFor("devices"), theme.Text("เครื่องผู้ใช้", 17, bold: true)),
-            DeskSearch, Box(theme.Soft, filters, 11, new Thickness(2), theme.Line));
+            DeskSearch, Box(theme.Soft, filters, 11, new Thickness(2), theme.Line), overviewImages);
         DeskSort.Height = 36;
         DeskSort.MinWidth = 112;
         DeskGridSize.Width = 92;

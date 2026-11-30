@@ -69,7 +69,7 @@ public partial class MainWindow
     private WindowNotificationManager notifications = null!;
     private bool signedIn;
     private Size dashboardSize = new(1240, 780);
-    private bool? styledBroadcast;
+    private (bool Sharing, bool Frozen)? styledBroadcast;
     private string page = "live";
     private string serverState = "กำลังเริ่มเซิร์ฟเวอร์";
     private StatusTone serverTone = StatusTone.Attention;
@@ -375,13 +375,15 @@ public partial class MainWindow
 
     private void UpdateBroadcastButton()
     {
-        if (styledBroadcast == broadcast) return;
-        styledBroadcast = broadcast;
-        StyleAction(BroadcastButton, broadcast ? "หยุดส่งจอ" : "ส่งจอผู้ดูแล", broadcast ? "close-circle" : "screen-share", true);
+        var frozen = broadcast && !BroadcastLives;
+        if (styledBroadcast == (broadcast, frozen)) return;
+        styledBroadcast = (broadcast, frozen);
+        StyleAction(BroadcastButton, frozen ? "กำลังค้างภาพ" : broadcast ? "กำลังส่งจอ" : "ส่งจอผู้ดูแล",
+            frozen ? "clock-circle" : "screen-share", true);
         if (broadcast)
         {
-            BroadcastButton.Background = Paint(theme.Dark ? "#9A384F" : "#AE334D");
-            BroadcastButton.BorderBrush = Paint(theme.Dark ? "#EE7890" : "#A12843");
+            BroadcastButton.Background = Paint(frozen ? "#86531C" : theme.Dark ? "#9A384F" : "#AE334D");
+            BroadcastButton.BorderBrush = Paint(frozen ? "#C58A45" : theme.Dark ? "#EE7890" : "#A12843");
         }
     }
 

@@ -22,7 +22,7 @@ namespace Classroom.Teacher;
 
 public partial class ManagementWindow : UserControl, IDisposable
 {
-    private sealed record DeskChoice(string Id, string Name, string? Address, bool Online, string Status);
+    private sealed record DeskChoice(string Id, string Name, string? Address, bool Online, string Status, string Version);
     private sealed record Choice<T>(T Value, string Label);
     private sealed record InventoryChoice(Desk Desk, StationInventory? Inventory);
     private sealed record ResultRow(string Time, string Device, string Action, string Status, string Detail,
@@ -48,9 +48,9 @@ public partial class ManagementWindow : UserControl, IDisposable
             DesktopTheme.Put(row, DesktopTheme.DeviceMark(choice.Online), 0);
             var text = DesktopTheme.Column(2,
                 new TextBlock { Text = choice.Name, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
-                new TextBlock { Text = choice.Address is null ? choice.Status : $"{choice.Status} · {choice.Address}",
+                new TextBlock { Text = $"{choice.Status} · {choice.Version}",
                     FontSize = 12, Opacity = .8, TextTrimming = TextTrimming.CharacterEllipsis });
-            ToolTip.SetTip(text, choice.Name);
+            ToolTip.SetTip(text, string.Join(" · ", new[] { choice.Name, choice.Address, choice.Version }.Where(value => value is not null)));
             DesktopTheme.Put(row, text, 1);
             var mark = new Border { Child = new Viewbox { Width = 11, Height = 11, Child = new SolarGlyph { Glyph = "check" } } };
             mark.Classes.Add("target-check");
@@ -87,9 +87,11 @@ public partial class ManagementWindow : UserControl, IDisposable
         if (Targets.ItemsSource is not null && currentDesks.SequenceEqual(desks)) return;
         selection ??= Selected().Select(desk => desk.Id).ToArray();
         currentDesks = desks;
-        var rows = desks.Select(desk => new DeskChoice(desk.Id, desk.Name, desk.Address, desk.Online,
+        var rows = desks.OrderBy(desk => desk.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(desk => desk.Id)
+            .Select(desk => new DeskChoice(desk.Id, desk.Name, desk.Address, desk.Online,
             desk.ServiceIssue is not null ? $"รอซ่อม · {desk.ServiceIssue}" : !desk.Online ? "ออฟไลน์" : desk.Entry == EntryState.Waiting ? "รอใส่รหัส" :
-                desk.Entry == EntryState.Guest ? "เข้าแบบไม่ระบุเลข" : desk.Management ? "ออนไลน์" : "รออัปเดต")).ToArray();
+                desk.Entry == EntryState.Guest ? "เข้าแบบไม่ระบุเลข" : desk.Management ? "ออนไลน์" : "รออัปเดต",
+            desk.Version is { } version ? $"v{version.Display}" : "ไม่ทราบเวอร์ชัน")).ToArray();
         if (Targets.ItemsSource is not DeskChoice[] current || !current.SequenceEqual(rows))
         {
             updatingDesks = true;
@@ -224,6 +226,24 @@ public partial class ManagementWindow : UserControl, IDisposable
         await SendPower(targets, null, 0);
     }
 
+    private async void OnCloseOpenApps(object sender, RoutedEventArgs e)
+    {
+        var targets = Selected();
+        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
+        if (!await Confirm($"ส่งคำขอปิดโปรแกรมที่เปิดอยู่บน {targets.Length} เครื่องหรือไม่ โปรแกรมที่มีงานค้างอาจขอให้ผู้ใช้บันทึกก่อน",
+                "ปิดโปรแกรมที่เปิดอยู่")) return;
+        if (active) await Send(DeviceAction.CloseOpenApps, targets, null, null);
+    }
+
+    private async void OnUpdateProgram(object sender, RoutedEventArgs e)
+    {
+        var targets = Selected();
+        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องที่จะอัปเดตก่อน"; return; }
+        if (!await Confirm($"อัปเดต SLC LabLink บน {targets.Length} เครื่องผ่าน LAN โปรแกรมบนเครื่องที่เลือกจะเริ่มใหม่หลังติดตั้ง",
+                "อัปเดตโปรแกรมผ่าน LAN")) return;
+        if (active) await Send(DeviceAction.UpdateProgram, targets, null, null);
+    }
+
     private async Task SendPower(Desk[] targets, DeviceAction? action, int seconds)
     {
         try
@@ -264,7 +284,14 @@ public partial class ManagementWindow : UserControl, IDisposable
                 "unsupported" => "อัปเดตโปรแกรมผู้ใช้ก่อน",
                 "expired" => "เครื่องไม่ได้รับคำสั่งทันเวลา",
                 "unconfirmed" => "ยังไม่ได้รับผลยืนยันจาก Windows",
-                _ => "ส่งคำสั่งให้ Windows ไม่สำเร็จ"
+                "failed" => item.WindowsError switch
+                {
+                    5 or 1300 or 1314 => $"บัญชี Windows ของเครื่องผู้ใช้ไม่มีสิทธิ์ปิดหรือรีสตาร์ตเครื่อง (รหัส {item.WindowsError})",
+                    1115 or 1190 => $"Windows กำลังปิดหรือรีสตาร์ตเครื่องอยู่แล้ว (รหัส {item.WindowsError})",
+                    int code => $"Windows ปฏิเสธคำสั่ง (รหัส {code})",
+                    _ => "เครื่องผู้ใช้รายงานว่าสั่งปิดหรือรีสตาร์ตไม่สำเร็จ"
+                },
+                _ => "ไม่ทราบสถานะคำสั่ง"
             })));
     }
 
@@ -469,7 +496,7 @@ public partial class ManagementWindow : UserControl, IDisposable
         var shown = batch is not null && LatestResultsOnly.IsChecked == true
             ? recent.Where(item => item.Batch == batch).ToArray() : recent;
         var desks = currentDesks.ToDictionary(desk => desk.Id);
-        string Status(ActionResult item) => (item.Status is "queued" or "sent") && item.Action != "Wake" &&
+        string Status(ActionResult item) => (item.Status is "queued" or "sent") && item.Action is not ("Wake" or "UpdateProgram") &&
             desks.GetValueOrDefault(item.Device)?.Online == false
             ? "offline"
             : item.Status;
@@ -487,7 +514,7 @@ public partial class ManagementWindow : UserControl, IDisposable
         Results.ItemsSource = shown.Select(item => new ResultRow(item.Time.ToLocalTime().ToString("HH:mm:ss"),
             desks.GetValueOrDefault(item.Device)?.Name ?? item.Device.ToUpperInvariant(), Caption(item.Action), Status(item) switch
             {
-                "queued" => "รอเครื่องรับ", "sent" => "รอผลจากเครื่อง",
+                "queued" => "รอเครื่องรับ", "sent" when item.Action == "UpdateProgram" => "กำลังอัปเดต", "sent" => "รอผลจากเครื่อง",
                 "done" when item.Action == "ReceiveFile" => "รับไฟล์แล้ว",
                 "done" when item.Action == "SetWallpaper" => "ตั้งพื้นหลังแล้ว",
                 "done" when item.Action is "Shutdown" or "Restart" or "OpenWeb" or "OpenApp" => "ส่งให้ Windows แล้ว",
@@ -503,7 +530,8 @@ public partial class ManagementWindow : UserControl, IDisposable
         "OpenWeb" => "เปิดเว็บไซต์", "OpenApp" => "เปิดโปรแกรม", "Shutdown" => "ปิดเครื่อง",
         "Restart" => "เริ่มเครื่องใหม่", "Wake" => "เปิดเครื่อง", "SetVolume" or "AdjustVolume" => "ปรับระดับเสียง",
         "SetMute" => "เปิดหรือปิดเสียง", "ReceiveFile" => "ส่งไฟล์", "AllowGuest" => "อนุญาตเข้าใช้งาน",
-        "SetWallpaper" => "ตั้งพื้นหลัง Desktop", "SignOut" => "ออกจากระบบ", _ => kind
+        "SetWallpaper" => "ตั้งพื้นหลัง Desktop", "SignOut" => "ออกจากระบบ",
+        "CloseOpenApps" => "ปิดโปรแกรมที่เปิดอยู่", "UpdateProgram" => "อัปเดตโปรแกรม", _ => kind
     };
 
         private void OnListen(object sender, RoutedEventArgs e)

@@ -14,6 +14,7 @@ internal sealed class RoomMapPanel : UserControl
 {
     internal sealed record Draft(RoomMap? Working, string[] Selected, string? Issue, int Tool);
     private sealed record Move(RoomSeat? Seat, bool Administrator);
+    private enum MapTool { Move, Aisle, Administrator, Door }
     private const int TileWidth = 118;
     private const int TileHeight = 76;
     private readonly DesktopTheme theme;
@@ -39,10 +40,11 @@ internal sealed class RoomMapPanel : UserControl
         { ItemsSource = new[] { "ต้นด้าน", "กึ่งกลาง", "ท้ายด้าน" }, MinWidth = 108 };
     private readonly ComboBox tool = new()
     {
-        ItemsSource = new[] { "ย้ายเครื่อง", "เพิ่มหรือลบทางเดิน", "วางเครื่องผู้ดูแล" }, MinWidth = 155, SelectedIndex = 0
+        ItemsSource = new[] { "ย้ายเครื่อง", "วางหรือลบทางเดิน", "วางเครื่องผู้ดูแล", "วางหรือลบประตู" },
+        MinWidth = 155, SelectedIndex = 0
     };
     private readonly Control viewBar, editor, issueBar, adminDockControls;
-    private readonly Button editButton, placeAdmin, removeAdmin, unplace;
+    private readonly Button editButton, placeAdmin, placeAisle, placeDoor, removeAdmin, unplace;
     private readonly WrapPanel tray = new() { ItemSpacing = 7, LineSpacing = 5 };
     private readonly Control unplacedPanel;
     private readonly HashSet<string> selected;
@@ -78,14 +80,16 @@ internal sealed class RoomMapPanel : UserControl
         AutomationProperties.SetName(tool, "เครื่องมือแก้ไขผัง");
 
         editButton = Button("แก้ไขแผนผัง", "settings-minimalistic", () => BeginEdit(), true);
-        placeAdmin = Button("วางเครื่องผู้ดูแล", "monitor", () => BeginEdit(placeAdministrator: true));
+        placeAdmin = Button("วางเครื่องผู้ดูแล", "monitor", () => BeginEdit(MapTool.Administrator));
+        placeAisle = Button("วางทางเดิน", "sort-horizontal", () => BeginEdit(MapTool.Aisle));
+        placeDoor = Button("วางประตู", "login-2", () => BeginEdit(MapTool.Door));
         viewBar = Flow(
             Button("เลือกเครื่องพร้อมใช้ทั้งหมด", "list-check", () => Choose(Current?.Seats.Where(seat => seat.Issue is null) ?? [])),
             Button("จัดการเครื่องที่เลือก", "devices", () =>
             {
                 if (selected.Count == 0) { feedback("เลือกเครื่องบนแผนผังก่อน"); return; }
                 manage(selected.ToArray());
-            }), selection, editButton, placeAdmin);
+            }), selection, editButton, placeAisle, placeDoor, placeAdmin);
         removeAdmin = Button("นำเครื่องผู้ดูแลออก", "close-circle", () =>
         {
             if (working is not { } map) return;
@@ -111,9 +115,9 @@ internal sealed class RoomMapPanel : UserControl
         adminDockControls = Flow(Field("ด้านที่วางเครื่องผู้ดูแล", adminSide), Field("ตำแหน่งบนด้านนี้", adminAlignment));
         editor = Column(7, Flow(Field("แถว", rows), Field("คอลัมน์", columns), Field("ด้านหน้าห้อง", front),
                 Field("เลือกกลุ่มตามแนว", grouping), Field("เครื่องมือ", tool)),
-            Flow(saveButton, cancel, unplace, Button("วางเครื่องผู้ดูแล", "monitor", SelectAdministratorTool),
+            Flow(saveButton, cancel, unplace, Button("วางเครื่องผู้ดูแล", "monitor", () => SelectTool(MapTool.Administrator)),
                 Button("วางแยกนอกตาราง", "monitor", DockAdministrator), removeAdmin), adminDockControls,
-            theme.Text("ลากเครื่องไปที่โต๊ะ หรือเลือกเครื่องแล้วคลิกโต๊ะ หากต้องการเว้นทางเดินให้เลือกเครื่องมือทางเดิน", 13, theme.Muted));
+            theme.Text("เลือกเครื่องมือแล้วคลิกบนผัง คลิกทางเดินหรือประตูซ้ำเพื่อลบ และวางประตูที่ขอบห้อง", 13, theme.Muted));
         issueBar = Column(6, issue, Flow(
             Button("ทำเครื่องหมายรอซ่อม", "info-circle", async () => await SetIssue(false)),
             Button("นำป้ายออก", "check-circle", async () => await SetIssue(true))));
@@ -159,24 +163,25 @@ internal sealed class RoomMapPanel : UserControl
         static object DisplayKey(Desk desk) => (desk.Id, desk.Name, desk.Online, desk.Entry, desk.LockExpires, desk.WebExpires);
     }
 
-    private void BeginEdit(bool placeAdministrator = false)
+    private void BeginEdit(MapTool mode = MapTool.Move)
     {
         if (persisted is null) return;
         working = persisted;
         moving = null;
-        if (placeAdministrator) SelectAdministratorTool();
-        else
-        {
-            tool.SelectedIndex = 0;
-            feedback("");
-        }
+        SelectTool(mode);
         Render();
     }
 
-    private void SelectAdministratorTool()
+    private void SelectTool(MapTool mode)
     {
-        tool.SelectedIndex = 2;
-        feedback("คลิกโต๊ะว่างเพื่อวางหรือย้ายเครื่องผู้ดูแล แล้วกดบันทึกแผนผัง");
+        tool.SelectedIndex = (int)mode;
+        feedback(mode switch
+        {
+            MapTool.Administrator => "คลิกโต๊ะว่างเพื่อวางหรือย้ายเครื่องผู้ดูแล แล้วกดบันทึกแผนผัง",
+            MapTool.Aisle => "คลิกช่องว่างเพื่อวางทางเดิน คลิกซ้ำเพื่อลบ",
+            MapTool.Door => "คลิกช่องว่างที่ขอบห้องเพื่อวางประตู คลิกซ้ำเพื่อลบ",
+            _ => ""
+        });
     }
 
     private async Task Commit()
@@ -235,14 +240,21 @@ internal sealed class RoomMapPanel : UserControl
         var kept = map.Seats.Select(seat => seat.Cell is { } cell && !size.Contains(cell) ? seat.At(null) : seat).ToArray();
         int removed = kept.Count(seat => seat.Cell is null) - map.Seats.Count(seat => seat.Cell is null);
         bool removeAdministrator = size.Administrator is { } administrator && !size.Contains(administrator);
+        var aisles = size.Aisles.Where(size.Contains).ToArray();
+        int removedAisles = size.Aisles.Length - aisles.Length;
+        var doors = size.DoorCells.Where(size.IsBoundary).ToArray();
+        int removedDoors = size.DoorCells.Length - doors.Length;
         working = map with { Seats = kept, Settings = size with
         {
-            Aisles = size.Aisles.Where(size.Contains).ToArray(),
+            Aisles = aisles,
+            Doors = doors,
             Administrator = removeAdministrator ? null : size.Administrator
         } };
         moving = null;
-        if (removed > 0 || removeAdministrator)
+        if (removed > 0 || removeAdministrator || removedAisles > 0 || removedDoors > 0)
             feedback(string.Join(" · ", new[] { removed > 0 ? $"พักเครื่องนอกผัง {removed} เครื่อง" : null,
+                removedAisles > 0 ? $"นำทางเดินนอกผังออก {removedAisles} จุด" : null,
+                removedDoors > 0 ? $"นำประตูที่ไม่อยู่ขอบผังใหม่ออก {removedDoors} จุด" : null,
                 removeAdministrator ? "ตำแหน่งผู้ดูแลอยู่นอกผัง เลือกวางใหม่ได้" : null }.OfType<string>()));
         Render();
     }
@@ -293,7 +305,7 @@ internal sealed class RoomMapPanel : UserControl
     {
         viewBar.IsVisible = issueBar.IsVisible = !Editing;
         editor.IsVisible = Editing;
-        editButton.IsEnabled = placeAdmin.IsEnabled = persisted is not null;
+        editButton.IsEnabled = placeAdmin.IsEnabled = placeAisle.IsEnabled = placeDoor.IsEnabled = persisted is not null;
         selection.Text = $"เลือก {selected.Count} เครื่อง";
         RefreshEditorButtons();
         if (Current is not { } map) return;
@@ -325,6 +337,7 @@ internal sealed class RoomMapPanel : UserControl
             .Prepend(columnGroups ? "Auto" : "0")));
         var seats = map.Seats.Where(seat => seat.Cell is not null).ToDictionary(seat => seat.Cell!);
         var aisles = settings.Aisles.ToHashSet();
+        var doors = settings.DoorCells.ToHashSet();
 
         if (columnGroups)
             for (int column = 0; column < settings.Columns; column++)
@@ -346,7 +359,7 @@ internal sealed class RoomMapPanel : UserControl
                 var seat = seats.GetValueOrDefault(cell);
                 bool administrator = cell == settings.Administrator;
                 bool aisle = aisles.Contains(cell);
-                var tile = Tile(seat, administrator, aisle);
+                var tile = Tile(seat, administrator, aisle, doors.Contains(cell));
                 cells.Add(cell, tile);
                 Put(board, tile, column + 1, row + 1);
                 Attach(tile, cell, seat, administrator);
@@ -413,20 +426,22 @@ internal sealed class RoomMapPanel : UserControl
         _ => new Thickness(0, 0, 0, 6)
     };
 
-    private Border Tile(RoomSeat? seat, bool administrator, bool aisle)
+    private Border Tile(RoomSeat? seat, bool administrator, bool aisle, bool door = false)
     {
         var desk = seat is null ? null : devices.GetValueOrDefault(seat.Device);
         bool online = desk?.Online == true;
         bool occupied = online && desk!.Entry is EntryState.Student or EntryState.Guest;
         bool highlighted = seat is not null && (selected.Contains(seat.Device) || moving?.Seat?.Device == seat.Device);
-        var title = administrator ? "ผู้ดูแล" : aisle ? "ทางเดิน" : seat?.Device.ToUpperInvariant() ?? "โต๊ะว่าง";
+        var title = administrator ? "ผู้ดูแล" : door ? "ประตู" : aisle ? "ทางเดิน" : seat?.Device.ToUpperInvariant() ?? "โต๊ะว่าง";
         var status = !online ? "ออฟไลน์" : occupied ? "ออนไลน์ · มีผู้ใช้" :
             desk!.Entry == EntryState.Waiting ? "ออนไลน์ · ว่าง" : "ออนไลน์";
-        var (fill, edge, ink) = (administrator, aisle, seat is null, seat?.Issue is not null, online, occupied) switch
+        var (fill, edge, ink) = door ? (theme.Dark ? "#472F1B" : "#FFF1D9", theme.Warn, theme.Warn) :
+            (administrator, aisle, seat is null, seat?.Issue is not null, online, occupied) switch
         {
             (true, _, _, _, _, _) => (theme.Dark ? "#214E95" : "#2754A4",
                 theme.Dark ? "#84ADFF" : "#1B3770", "#FFFFFF"),
-            (_, true, _, _, _, _) => (theme.Canvas, theme.Line, theme.Muted),
+            (_, true, _, _, _, _) => (theme.Dark ? "#132E3A" : "#E5F4F7",
+                theme.Dark ? "#477D90" : "#82B6C3", theme.Dark ? "#B1E4EE" : "#235B6C"),
             (_, _, true, _, _, _) => (theme.Dark ? "#16243A" : "#F5F7FC", theme.Dark ? "#425571" : "#C9D5E5", theme.Muted),
             (_, _, _, true, _, _) => (theme.Dark ? "#402D20" : "#FFF1D9", theme.Dark ? "#A9703C" : "#C78B43", theme.Warn),
             (_, _, _, _, false, _) => (theme.Dark ? "#303947" : "#E5EAF1", theme.Dark ? "#78889E" : "#9DAABA", theme.Ink),
@@ -435,10 +450,9 @@ internal sealed class RoomMapPanel : UserControl
             _ => (theme.Dark ? "#19382F" : "#DDF6EB", theme.Dark ? "#579C84" : "#559C82",
                 theme.Dark ? "#D5F5E7" : "#154F39")
         };
-        var titleLabel = SingleLine(title, 14, ink, bold: seat is not null || administrator);
-        var captions = Column(2, administrator
-            ? Row(5, Icon("monitor", ink, 17), titleLabel)
-            : titleLabel);
+        var titleLabel = SingleLine(title, 14, ink, bold: seat is not null || administrator || aisle || door);
+        var captions = Column(2, administrator ? Row(5, Icon("monitor", ink, 17), titleLabel)
+            : door ? Row(5, Icon("login-2", ink, 17), titleLabel) : titleLabel);
         var details = new List<string>();
         if (seat is not null)
         {
@@ -499,7 +513,7 @@ internal sealed class RoomMapPanel : UserControl
             args.Pointer.Capture(null);
             if (!isActive()) return;
             var end = args.GetPosition(this);
-            if (Editing && tool.SelectedIndex == 0 && (seat is not null || administrator) &&
+            if (Editing && tool.SelectedIndex == (int)MapTool.Move && (seat is not null || administrator) &&
                 Math.Abs(end.X - start.X) + Math.Abs(end.Y - start.Y) >= 8)
             {
                 var target = cells.FirstOrDefault(item =>
@@ -522,20 +536,27 @@ internal sealed class RoomMapPanel : UserControl
     private void Pick(RoomCell? cell, RoomSeat? seat, bool administrator)
     {
         if (working is not { } map) { if (seat is not null) Choose([seat]); return; }
-        if (tool.SelectedIndex == 1 && cell is not null)
+        var mode = (MapTool)tool.SelectedIndex;
+        if (mode is MapTool.Aisle or MapTool.Door && cell is not null)
         {
-            if (seat is not null || administrator) { feedback("ย้ายเครื่องออกจากช่องนี้ก่อนเว้นเป็นทางเดิน"); return; }
-            var aisles = map.Settings.Aisles;
-            working = map with { Settings = map.Settings with
-                { Aisles = aisles.Contains(cell) ? aisles.Where(item => item != cell).ToArray() : [.. aisles, cell] } };
+            if (seat is not null || administrator) { feedback("ย้ายเครื่องออกจากช่องนี้ก่อน"); return; }
+            if (mode == MapTool.Door && !map.Settings.IsBoundary(cell)) { feedback("เลือกช่องที่ขอบห้องเพื่อวางประตู"); return; }
+            var settings = map.Settings;
+            working = map with { Settings = settings with
+            {
+                Aisles = ToggleStructure(settings.Aisles, cell, mode == MapTool.Aisle),
+                Doors = ToggleStructure(settings.DoorCells, cell, mode == MapTool.Door)
+            } };
+            feedback("");
         }
-        else if (tool.SelectedIndex == 2 && cell is not null)
+        else if (mode == MapTool.Administrator && cell is not null)
         {
-            if (seat is not null || map.Settings.Aisles.Contains(cell)) { feedback("เลือกโต๊ะว่างสำหรับเครื่องผู้ดูแล"); return; }
+            if (seat is not null || map.Settings.Aisles.Contains(cell) || map.Settings.DoorCells.Contains(cell))
+            { feedback("เลือกโต๊ะว่างสำหรับเครื่องผู้ดูแล"); return; }
             working = map with { Settings = map.Settings with { Administrator = cell, AdministratorDock = null } };
             feedback("วางเครื่องผู้ดูแลแล้ว กดบันทึกแผนผังเพื่อใช้ตำแหน่งนี้");
         }
-        else if (tool.SelectedIndex == 0)
+        else if (mode == MapTool.Move)
         {
             if (moving is { } source && cell is not null && source.Seat?.Cell != cell &&
                 (!source.Administrator || map.Settings.Administrator != cell))
@@ -545,11 +566,15 @@ internal sealed class RoomMapPanel : UserControl
         Render();
     }
 
+    private static RoomCell[] ToggleStructure(RoomCell[] cells, RoomCell cell, bool add) =>
+        cells.Contains(cell) ? cells.Where(item => item != cell).ToArray() : add ? [.. cells, cell] : cells;
+
     private void MoveTo(Move source, RoomCell target)
     {
         if (working is not { } map) return;
         var settings = map.Settings;
         if (settings.Aisles.Contains(target)) { feedback("ช่องนี้เป็นทางเดิน เลือกโต๊ะอื่น"); return; }
+        if (settings.DoorCells.Contains(target)) { feedback("ช่องนี้เป็นประตู เลือกโต๊ะอื่น"); return; }
         var other = map.Seats.FirstOrDefault(seat => seat.Cell == target);
         if (source.Administrator)
         {

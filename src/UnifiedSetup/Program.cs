@@ -16,6 +16,11 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+#if STATION_UPDATER
+        return args is [var id, var version] && Guid.TryParseExact(id, "D", out var command) &&
+            LanRelease.IsThreePartVersion(version) && !Installer.IsAdmin
+            ? StationLanUpdate.Run(command, version) : 2;
+#else
         if (args is ["--student-operation", var worker])
         {
             try { return StudentOperations.RunWorker(worker); }
@@ -25,6 +30,7 @@ internal static class Program
         if (args is ["--verify-bundle", _]) return RunSetup(args);
         if (!Installer.IsAdmin) return RelaunchForAdministration(args);
         return RunExclusiveSetup(() => RunSetup(args), args.Length == 0);
+#endif
     }
 
     internal static int RunExclusiveSetup(Func<int> run, bool interactive)

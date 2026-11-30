@@ -131,6 +131,7 @@ try {
   assert.ok((await pulse(one)).power?.secondsLeft > 0);
   assert.equal((await request(null, ['pc01']))[0].status, 'cancelled');
   assert.equal((await pulse(one)).power, null);
+  const [shutdown] = await request(2, ['pc01']);
   await pause(10_300);
   const [afterOne, afterTwo] = await Promise.all(tokens.map(pulse));
   assert.equal(afterOne.lockSeconds, null);
@@ -139,7 +140,13 @@ try {
   assert.equal(await station(claim, two, { json: {} }), 3);
   await station(claim, two, { json: {}, expected: 409 });
   await station('/power/report', two, { json: { id: reboot.id, success: true }, expected: 204 });
-  assert.equal((await teacher('/power')).find(order => order.id === reboot.id).status, 'submitted');
+  assert.equal(await station('/power/' + shutdown.id + '/claim', one, { json: {} }), 2);
+  await station('/power/report', one, { json: { id: shutdown.id, success: true, windowsError: 1314 }, expected: 400 });
+  await station('/power/report', one, { json: { id: shutdown.id, success: false, windowsError: 1314 }, expected: 204 });
+  const powerResults = await teacher('/power');
+  assert.equal(powerResults.find(order => order.id === reboot.id).status, 'submitted');
+  assert.equal(powerResults.find(order => order.id === shutdown.id).status, 'failed');
+  assert.equal(powerResults.find(order => order.id === shutdown.id).windowsError, 1314);
   assert.equal((await call('/api/station/tools', one)).settings.web, 2);
   assert.equal((await call('/api/station/firewall/lease', one)).enabled, false);
   console.log('PASS power countdown, cancellation, one-time claim, and web/lock lease expiry');
@@ -156,27 +163,35 @@ try {
   await call('/api/teacher/workflow/map', one, { expected: 403 });
   const originalMap = await teacher('/map');
   assert.equal(originalMap.settings.columns, 5);
+  assert.equal(originalMap.settings.doors, null);
   assert.equal(originalMap.seats.find(seat => seat.device === 'pc01').row, 1);
 
   const draft = {
     ...originalMap,
     settings: { rows: 4, columns: 8, front: 3, grouping: 1, administratorDock: null,
-      aisles: [{ row: 0, column: 3 }, { row: 1, column: 3 }], administrator: { row: 0, column: 7 } },
+      aisles: [{ row: 0, column: 3 }, { row: 1, column: 3 }], administrator: { row: 0, column: 7 },
+      doors: [{ row: 0, column: 2 }, { row: 3, column: 7 }] },
     seats: originalMap.seats.map(seat => seat.device === 'pc02' ? { ...seat, row: 2, column: 7 } : { ...seat, issue: '' })
   };
   const settingsWith = settings => ({ ...draft, settings: { ...draft.settings, ...settings } });
   await teacher('/map', { json: settingsWith({ administrator: { row: 0, column: 3 } }), expected: 400 });
   await teacher('/map', { json: settingsWith({ columns: 3 }), expected: 400 });
   await teacher('/map', { json: settingsWith({ aisles: [{ row: 2, column: 7 }] }), expected: 400 });
+  await teacher('/map', { json: settingsWith({ doors: [{ row: 1, column: 2 }] }), expected: 400 });
+  await teacher('/map', { json: settingsWith({ doors: [{ row: 0, column: 3 }] }), expected: 400 });
+  await teacher('/map', { json: settingsWith({ doors: [{ row: 2, column: 7 }] }), expected: 400 });
+  await teacher('/map', { json: settingsWith({ doors: [{ row: 0, column: 7 }] }), expected: 400 });
+  await teacher('/map', { json: settingsWith({ doors: [{ row: 0, column: 2 }, { row: 0, column: 2 }] }), expected: 400 });
   const savedMap = await teacher('/map', { json: draft });
   assert.deepEqual(savedMap.settings, draft.settings);
   assert.equal(savedMap.seats.find(seat => seat.device === 'pc01').issue, 'เมาส์เสีย');
   assert.equal(savedMap.seats.find(seat => seat.device === 'pc02').column, 7);
   await teacher('/map', { json: draft, expected: 409 });
-  console.log('PASS editable map preserves legacy seats, validates aisles/admin and rejects stale saves');
+  console.log('PASS editable map preserves legacy seats, validates aisle, door and desk positions and rejects stale saves');
 
   const compact = await teacher('/map', {
-    json: { ...savedMap, settings: { ...savedMap.settings, rows: 2, columns: 3, aisles: [], administrator: null },
+    json: { ...savedMap, settings: { ...savedMap.settings, rows: 2, columns: 3, aisles: [],
+      doors: [{ row: 0, column: 2 }], administrator: null },
       seats: savedMap.seats.map(seat => seat.device === 'pc02' ? { ...seat, row: -1, column: -1 } : seat) }
   });
   assert.equal(compact.seats.find(seat => seat.device === 'pc02').row, -1);

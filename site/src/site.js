@@ -190,6 +190,7 @@ if (releaseLinks) {
   const downloadStatus = releaseLinks.querySelector('[data-download-status]');
   const sourceLink = releaseLinks.querySelector('[data-source-link]');
   const repo = import.meta.env.VITE_GITHUB_REPOSITORY?.trim().replace(/\/$/, '');
+  const version = releaseLinks.dataset.releaseVersion;
 
   if (repo && /^https:\/\/github\.com\/[A-Za-z\d-]+\/[A-Za-z\d][A-Za-z\d_.-]*$/i.test(repo)) {
     const releases = new URL(`${repo}/releases`);
@@ -200,18 +201,21 @@ if (releaseLinks) {
       // Without a direct asset URL, use the repository's releases page.
     }
     const isReleaseFile = file?.origin === releases.origin && file.pathname.startsWith(`${releases.pathname}/download/`);
-    sourceLink.href = repo;
-    installer.href = isReleaseFile ? file.href : releases.href;
-    installer.textContent = isReleaseFile ? 'ดาวน์โหลด v1.0.0' : 'ดูรุ่นใน GitHub Releases';
+    const isProjectRepo = repo.toLowerCase() === sourceLink.href.toLowerCase();
+    if (!isProjectRepo) {
+      sourceLink.href = repo;
+      installer.href = isReleaseFile ? file.href : releases.href;
+      installer.textContent = isReleaseFile ? 'ดาวน์โหลดตัวติดตั้ง' : 'ดูรุ่นใน GitHub Releases';
+    }
   }
 
   if (import.meta.env.DEV) {
-    const local = '/downloads/slc-lablink-setup-1.0.0.exe';
+    const local = `/downloads/slc-lablink-setup-${version}.exe`;
     fetch(local, { method: 'HEAD' }).then((response) => {
       if (!response.ok || !response.headers.has('content-disposition')) return;
       installer.href = local;
-      installer.download = 'SLC LabLink Setup 1.0.0.exe';
-      installer.textContent = 'ดาวน์โหลด v1.0.0';
+      installer.download = `SLC LabLink Setup ${version}.exe`;
+      installer.textContent = `ดาวน์โหลด v${version}`;
       downloadStatus.hidden = false;
       const bytes = Number(response.headers.get('content-length'));
       const size = bytes > 0 ? ` · ${(bytes / (1024 * 1024)).toLocaleString('th-TH', { maximumFractionDigits: 1 })} MiB` : '';

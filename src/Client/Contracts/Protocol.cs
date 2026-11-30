@@ -36,12 +36,17 @@ public sealed record StudentPulse(string? SessionId, bool Video, string? VideoEr
     bool Management = false, bool WebManagement = false, string? WebRevision = null, bool WebRuleFailed = false,
     bool ClassroomWeb = false, EntryState Entry = EntryState.Unknown, bool NativeWebPolicy = false,
     bool WallpaperTools = false, bool SignOutTools = false, bool ScreenNotices = false, string? StationName = null,
-    bool AppPolicyReporting = false, string? AppPolicyRevision = null, bool CursorSeparated = false, int? OutputVolume = null, bool Workflow = false);
+    bool AppPolicyReporting = false, string? AppPolicyRevision = null, bool CursorSeparated = false, int? OutputVolume = null, bool Workflow = false,
+    bool CloseOpenAppsTools = false, StationVersion? Version = null);
+public sealed record StationVersion(string Display, string Build, bool RemoteUpdate = false)
+{
+    public bool IsValid() => LanRelease.IsThreePartVersion(Display) && LanRelease.IsThreePartVersion(Build);
+}
 public enum EntryState { Unknown, Waiting, Student, Guest }
 public sealed record StationState(string Capture, bool Control, bool Broadcast, bool BroadcastFullScreen = false,
     StationLocks Locks = StationLocks.None, ScreenNotice? Notice = null, string? RoomName = null, bool FallbackCapture = false,
     string? AdministratorStationName = null, bool SeparateCursor = false, PowerOrder? Power = null,
-    int? LockSeconds = null, StationLocks RestoreLocks = StationLocks.None);
+    int? LockSeconds = null, StationLocks RestoreLocks = StationLocks.None, Guid? BroadcastSnapshot = null);
 
 [Flags]
 public enum StationLocks
@@ -64,7 +69,8 @@ public sealed record Desk(string Id, string Name, bool Online, string? Student, 
     string? Address = null, string? StationName = null, Guid? PairingId = null, bool HasAdministratorName = false,
     bool AppPolicyReporting = false, string? AppPolicyRevision = null, DateTimeOffset? LastSeen = null, bool CursorSeparated = false,
     int? OutputVolume = null, bool Workflow = false, string? ServiceIssue = null,
-    DateTimeOffset? LockExpires = null, DateTimeOffset? WebExpires = null)
+    DateTimeOffset? LockExpires = null, DateTimeOffset? WebExpires = null, bool CloseOpenAppsTools = false,
+    StationVersion? Version = null)
 {
     public string StudentLabel()
     {
@@ -73,7 +79,9 @@ public sealed record Desk(string Id, string Name, bool Online, string? Student, 
     }
 }
 public sealed record ViewPlan(string[] Desks, string? Focus, bool Control, bool Broadcast, bool NativeResolution = false,
-    bool BroadcastFullScreen = false, DeskLock[]? Locks = null, bool SeparateCursor = false);
+    bool BroadcastFullScreen = false, DeskLock[]? Locks = null, bool SeparateCursor = false,
+    string[]? BroadcastTargets = null, Guid? BroadcastSnapshot = null, BroadcastStill[]? BroadcastStills = null);
+public sealed record BroadcastStill(string Device, Guid Snapshot);
 public sealed record ScreenCursor(double X, double Y, bool Visible, string Shape = "arrow")
 {
     public bool Valid() => X is >= 0 and <= 1 && Y is >= 0 and <= 1 &&

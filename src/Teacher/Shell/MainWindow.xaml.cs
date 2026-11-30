@@ -60,7 +60,10 @@ public partial class MainWindow : Window
         Title = ProductIdentity.WindowTitle(typeof(MainWindow).Assembly);
         BuildLayout();
         timer.Tick += async (_, _) => await Task.WhenAll(Refresh(), RefreshEnrollment());
-        PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) _ = Refresh(); };
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property == WindowStateProperty) UpdateOverviewStreaming();
+        };
         Opened += OnLoaded;
         Activated += (_, _) => ShowEnrollmentPrompt();
         Closing += (_, _) => Stop();
@@ -172,7 +175,7 @@ public partial class MainWindow : Window
 
             var online = desks.Where(d => d.Online).ToArray();
             // History hides the thumbnails without ending their streams.
-            var keepOverview = WindowState != WindowState.Minimized;
+            var keepOverview = OverviewStreaming;
             var currentViewer = viewer;
             var focusedDesk = desks.FirstOrDefault(d => d.Id == currentViewer?.DeviceId);
             currentViewer?.UpdateDesk(focusedDesk);
@@ -188,29 +191,35 @@ public partial class MainWindow : Window
             var revision = viewerRevision;
             var currentBroadcast = broadcast;
             var currentFullScreen = currentBroadcast && broadcastFullScreen;
-            await api.Post("api/teacher/plan",
+            var currentLive = BroadcastLives;
+            var stills = broadcastSnapshots.Select(item => new BroadcastStill(item.Key, item.Value.Id)).ToArray();
+            var snapshots = broadcastSnapshots.Values.DistinctBy(snapshot => snapshot.Id).ToArray();
+            var shareRevision = broadcastRevision;
+            await SendViewPlan(api,
                 new ViewPlan(targetDesks.Select(d => d.Id).ToArray(), currentFocus, currentControl, currentBroadcast,
                     native, currentFullScreen, locks,
-                    SeparateCursor: currentFocus is not null));
+                    SeparateCursor: currentFocus is not null, BroadcastTargets: broadcastTargets,
+                    BroadcastStills: stills), snapshots, shareRevision);
             if (closing || credential != api.Token) return;
             lastPlan = DateTimeOffset.UtcNow;
             currentViewer?.SetConnection(true);
 
             string? broadcastStatus = null;
-            if (currentBroadcast && broadcast && !publisher.Active)
+            if (shareRevision == broadcastRevision && currentLive && !publisher.Active)
             {
                 try
                 {
                     var ticket = await api.Post<MediaTicket>("api/media/ticket", new MediaRequest("teacher", "publish"));
-                    if (!closing && credential == api.Token && broadcast) publisher.Start(api.Origin, ticket, "broadcast", broadcastWindow);
+                    if (!closing && credential == api.Token && shareRevision == broadcastRevision)
+                        publisher.Start(api.Origin, ticket, "broadcast", broadcastWindow);
                 }
                 catch (Exception error) when (IsTemporary(error) || error is Win32Exception)
                 {
                     broadcastStatus = "กำลังลองส่งหน้าจอผู้ดูแลใหม่";
                 }
             }
-            else if (!broadcast) publisher.Stop();
-            if (currentBroadcast && broadcast) _ = UpdateBroadcastFallback(api, credential);
+            else if (shareRevision == broadcastRevision && !currentLive) publisher.Stop();
+            if (shareRevision == broadcastRevision && currentLive) _ = UpdateBroadcastFallback(api, credential);
 
             var feeds = await Task.WhenAll(targetDesks.Select(async desk =>
             {
@@ -232,7 +241,7 @@ public partial class MainWindow : Window
             }));
             if (closing || credential != api.Token || revision != viewerRevision) return;
             lastFeeds = feeds.OfType<Feed>().ToDictionary(feed => feed.Id, StringComparer.Ordinal);
-            playerBridge.SetFeeds(keepOverview ? OverviewFeeds() : []);
+            playerBridge.SetFeeds(OverviewFeeds());
             currentViewer?.SetFeed(lastFeeds.Values.FirstOrDefault(feed => feed.Focus));
             onlineCount = online.Length;
             totalCount = desks.Length;
@@ -240,11 +249,17 @@ public partial class MainWindow : Window
             serverState = "เซิร์ฟเวอร์พร้อม";
             serverTone = StatusTone.Ready;
             lastRefreshWarning = null;
-            var oldStudents = currentBroadcast ? online.Count(desk => !desk.PresentationModes) : 0;
+            var audience = online.Where(desk => ReceivesBroadcast(desk.Id)).ToArray();
+            var frozenCount = audience.Count(desk => broadcastSnapshots.ContainsKey(desk.Id));
+            var liveCount = audience.Length - frozenCount;
+            var oldStudents = currentBroadcast ? audience.Count(desk => !desk.PresentationModes) : 0;
             var broadcastLabel = currentFullScreen ? "กำลังส่งหน้าจอผู้ดูแลแบบเต็มจอ" : "กำลังส่งหน้าจอผู้ดูแลแบบหน้าต่าง";
+            broadcastLabel += $" · ส่งสด {liveCount} เครื่อง";
+            if (frozenCount > 0) broadcastLabel += $" · ภาพค้าง {frozenCount} เครื่อง";
             if (oldStudents > 0) broadcastLabel += $" · {oldStudents} เครื่องต้องอัปเดตเพื่อใช้โหมดแชร์รุ่นใหม่";
-            broadcastLine = currentBroadcast && broadcast
-                ? BroadcastFallbackActive ? $"{broadcastLabel} · มีผู้รับผ่าน HTTPS"
+            broadcastLine = shareRevision == broadcastRevision && currentBroadcast
+                ? !currentLive ? $"กำลังแสดงภาพค้าง · {frozenCount} เครื่อง"
+                    : BroadcastFallbackActive ? $"{broadcastLabel} · มีผู้รับผ่าน HTTPS"
                     : broadcastStatus ?? (publisher.Video ? broadcastLabel : "กำลังเริ่มส่งภาพจากเครื่องผู้ดูแล") : null;
             UpdateStrip();
         }
@@ -275,7 +290,7 @@ public partial class MainWindow : Window
                     RefreshDeskList();
                     UpdateChatTargets();
                     managementPage?.UpdateDesks(desks);
-                    playerBridge.SetFeeds(WindowState == WindowState.Minimized ? [] : OverviewFeeds());
+                    playerBridge.SetFeeds(OverviewFeeds());
                 }
             }
             if (expiredSignIn)
@@ -366,19 +381,6 @@ public partial class MainWindow : Window
         finally { sendingInput = false; }
     }
 
-    private async void OnBroadcast(object? sender, RoutedEventArgs e)
-    {
-        if (!broadcast && !await SelectScreen()) return;
-        broadcast = !broadcast;
-        if (!broadcast)
-        {
-            publisher?.Stop();
-            StopBroadcastFallback();
-        }
-        UpdateBroadcastButton();
-        await Refresh();
-    }
-
     private async Task<bool> SelectScreen()
     {
         var options = new System.Collections.Generic.List<(nint Handle, string Title)> { (0, "หน้าจอหลักทั้งจอ") };
@@ -415,6 +417,7 @@ public partial class MainWindow : Window
             : "ผู้ใช้ย่อหรือปรับขนาดหน้าต่างรับชมได้";
         mode.SelectionChanged += (_, _) => UpdateHint();
         UpdateHint();
+        var audience = CreateBroadcastAudience(null);
         var confirm = theme.Action("เริ่มส่งจอ", "screen-share", true);
         confirm.IsDefault = true;
         var cancel = theme.Action("ยกเลิก", "close-circle");
@@ -424,15 +427,25 @@ public partial class MainWindow : Window
             Row(10, IconFor("screen-share", 27), theme.Text("ส่งจอผู้ดูแล", 25, bold: true)),
             theme.GlassCard(Column(8, theme.Text("แหล่งภาพ", 17, bold: true), choices), 13, new Thickness(12)),
             theme.GlassCard(Column(8, theme.Text("รูปแบบการรับชม", 17, bold: true), mode, hint), 13, new Thickness(12)),
+            audience.View,
             actions));
         dialog.Width = 555;
         dialog.Icon = WindowIcon();
         choices.SelectionChanged += (_, _) => confirm.IsEnabled = choices.SelectedIndex >= 0;
         cancel.Click += (_, _) => dialog.Close(false);
-        confirm.Click += (_, _) => dialog.Close(true);
+        confirm.Click += (_, _) =>
+        {
+            if (audience.ReadTargets() is { Length: 0 })
+            {
+                audience.Hint.Text = "เลือกอย่างน้อยหนึ่งเครื่อง";
+                return;
+            }
+            dialog.Close(true);
+        };
         if (!await dialog.ShowDialog<bool>(this) || choices.SelectedIndex < 0 || mode.SelectedIndex < 0) return false;
         broadcastWindow = options[choices.SelectedIndex].Handle;
         broadcastFullScreen = mode.SelectedIndex == 1;
+        broadcastTargets = audience.ReadTargets();
         return true;
     }
 
@@ -665,7 +678,7 @@ public partial class MainWindow : Window
         timer.Stop();
         publisher?.Stop();
         StopBroadcastFallback();
-        broadcast = false;
+        ResetBroadcast();
         broadcastLine = null;
         onlineCount = null;
         deskLocks.Clear();

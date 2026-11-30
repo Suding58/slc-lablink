@@ -13,6 +13,7 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
     private sealed record StudentProfile(string SessionId, DirectoryStudent Student);
     private sealed record Grant(string Path, string Action, DateTimeOffset Expires, string Subject);
     private sealed record FallbackFrame(byte[] Bytes, DateTimeOffset Received);
+    private sealed record BroadcastImage(Guid Id, byte[] Bytes, string Owner, DateTimeOffset Received);
     internal const int FallbackImageLimit = 256 * 1024;
     private readonly object gate = new();
     private readonly Dictionary<string, RememberedStation> connectedStations = store.RememberedStations();
@@ -21,12 +22,18 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
     private readonly Dictionary<string, Grant> grants = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> fallbackUntil = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FallbackFrame> fallbackFrames = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Guid> broadcastReaders = new(StringComparer.Ordinal);
+    private static readonly HttpClient MediaSessions = new(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+        { BaseAddress = new("http://127.0.0.1:8889/"), Timeout = TimeSpan.FromSeconds(3) };
     private TaskCompletionSource focusFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private ScreenCursor? cursor;
     private DateTimeOffset cursorAt;
     private ViewPlan plan = new([], null, false, false);
     private string? owner;
     private DateTimeOffset leaseExpiry;
+    private Dictionary<Guid, BroadcastImage> broadcastImages = [];
+    private readonly Dictionary<Guid, BroadcastImage> pendingBroadcastImages = [];
+    private Dictionary<string, Guid> broadcastStills = new(StringComparer.Ordinal);
 
     private bool Active => leaseExpiry > DateTimeOffset.UtcNow;
     private static readonly TimeSpan StationGrace = TimeSpan.FromSeconds(12);
@@ -34,11 +41,20 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
     public bool SetPlan(string credential, ViewPlan next)
     {
         var locks = next.Locks ?? [];
+        var targets = next.BroadcastTargets;
+        var stills = next.BroadcastStills ?? [];
         if (next.Desks is null || next.Desks.Length > school.Devices.Length ||
             next.Desks.Any(id => !school.Devices.Any(d => d.Id == id)) ||
             (next.Focus is { } focus && !next.Desks.Contains(focus)) ||
             ((next.Control || next.NativeResolution) && next.Focus is null) ||
-            (next.BroadcastFullScreen && !next.Broadcast) ||
+            (!next.Broadcast && (next.BroadcastFullScreen || targets is not null || next.BroadcastSnapshot is not null || stills.Length != 0)) ||
+            (targets is not null && (targets.Length == 0 || targets.Length > school.Devices.Length ||
+                targets.Distinct(StringComparer.Ordinal).Count() != targets.Length ||
+                targets.Any(id => !school.Devices.Any(d => d.Id == id)))) ||
+            (stills.Length != 0 && (next.BroadcastSnapshot is not null || stills.Length > school.Devices.Length ||
+                stills.Any(still => still is null || still.Snapshot == Guid.Empty ||
+                    (targets is null ? !school.Devices.Any(d => d.Id == still.Device) : !targets.Contains(still.Device))) ||
+                stills.Select(still => still.Device).Distinct(StringComparer.Ordinal).Count() != stills.Length)) ||
             locks.Length > school.Devices.Length ||
             locks.Any(item => item is null || item.Locks == StationLocks.None ||
                 (item.Locks & ~StationLocks.All) != 0 || (item.Restore & ~StationLocks.All) != 0 || item.Expires > DateTimeOffset.UtcNow.AddHours(1.1) || !school.Devices.Any(d => d.Id == item.Device)) ||
@@ -46,6 +62,21 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
         lock (gate)
         {
             if (Active && owner != credential) return false;
+            var snapshotIds = stills.Select(still => still.Snapshot).ToHashSet();
+            if (next.BroadcastSnapshot is { } shared) snapshotIds.Add(shared);
+            var images = new Dictionary<Guid, BroadcastImage>(snapshotIds.Count);
+            foreach (var id in snapshotIds)
+            {
+                if (Active && broadcastImages.TryGetValue(id, out var existing)) images.Add(id, existing);
+                else if (pendingBroadcastImages.TryGetValue(id, out var pending) && pending.Owner == credential &&
+                    DateTimeOffset.UtcNow - pending.Received < TimeSpan.FromSeconds(30)) images.Add(id, pending);
+                else return false;
+            }
+            broadcastImages = images;
+            broadcastStills = stills.ToDictionary(still => still.Device, still => still.Snapshot, StringComparer.Ordinal);
+            foreach (var id in snapshotIds) pendingBroadcastImages.Remove(id);
+            if (!next.Broadcast) pendingBroadcastImages.Clear();
+            if (next.BroadcastSnapshot != plan.BroadcastSnapshot) fallbackFrames.Remove(School.BroadcastPath);
             if (!Active || plan.Focus != next.Focus) NotifyFocusFrame();
             if (!Active || plan.Focus != next.Focus || plan.SeparateCursor != next.SeparateCursor) cursor = null;
             plan = next;
@@ -58,6 +89,9 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
             owner = credential;
             leaseExpiry = DateTimeOffset.UtcNow.AddSeconds(9);
             if (next.Desks.Length == 0 && !next.Broadcast && locks.Length == 0) leaseExpiry = DateTimeOffset.MinValue;
+            foreach (var device in broadcastReaders.Keys.Where(device => BroadcastSnapshotFor(device) is not null ||
+                !ReceivesBroadcast(device)).ToArray())
+                StopBroadcastReader(device);
             return true;
         }
     }
@@ -72,8 +106,10 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
             var now = DateTimeOffset.UtcNow;
             connectedStations.TryGetValue(id, out var previous);
             var station = new RememberedStation(CanonicalAddress(address) ?? previous?.Address,
-                StationEnrollment.StationName(pulse.StationName), now);
+                StationEnrollment.StationName(pulse.StationName), now,
+                pulse.Version?.Display ?? previous?.Version, pulse.Version?.Build ?? previous?.Build);
             if (previous is null || previous.Name != station.Name || previous.Address != station.Address ||
+                previous.Version != station.Version || previous.Build != station.Build ||
                 previous.LastSeen is not { } last || now - last >= TimeSpan.FromSeconds(30))
             {
                 store.RememberStation(id, station);
@@ -86,7 +122,7 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
             var focus = Active && plan.Focus == id;
             var capture = focus ? (plan.NativeResolution && pulse.ExtendedViewer ? "focus-native" : "focus")
                 : Active && plan.Desks.Contains(id) ? "preview" : "off";
-            var broadcast = Active && plan.Broadcast;
+            var broadcast = ReceivesBroadcast(id);
             var timed = pulse.Workflow ? TimedLock(id, now) : null;
             var locks = pulse.LockControls ? timed?.Locks ?? RequestedLocks(id) : StationLocks.None;
             return new(capture, focus && plan.Control && locks == StationLocks.None, broadcast,
@@ -94,7 +130,8 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
                 FallbackCapture: WantsFallback(id, DateTimeOffset.UtcNow),
                 AdministratorStationName: pairings.AdministratorName(id), SeparateCursor: focus && plan.SeparateCursor,
                 LockSeconds: timed?.Expires is { } expires ? Math.Max(1, (int)Math.Ceiling((expires - now).TotalSeconds)) : null,
-                RestoreLocks: timed?.Restore ?? StationLocks.None);
+                RestoreLocks: timed?.Restore ?? StationLocks.None,
+                BroadcastSnapshot: broadcast ? BroadcastSnapshotFor(id) : null);
         }
     }
 
@@ -109,8 +146,12 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
         {
             stations.Remove(device);
             profiles.Remove(device);
+            connectedStations.Remove(device);
+            store.ForgetStation(device);
             fallbackUntil.Remove(device);
             fallbackFrames.Remove(device);
+            broadcastStills.Remove(device);
+            StopBroadcastReader(device);
             foreach (var token in grants.Where(item => item.Value.Subject == $"device/{device}" ||
                 item.Value.Path == School.DevicePath(device)).Select(item => item.Key).ToArray())
                 grants.Remove(token);
@@ -123,7 +164,8 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
                 Focus = focused ? null : plan.Focus,
                 Control = !focused && plan.Control,
                 NativeResolution = !focused && plan.NativeResolution,
-                Locks = plan.Locks?.Where(item => item.Device != device).ToArray()
+                Locks = plan.Locks?.Where(item => item.Device != device).ToArray(),
+                BroadcastTargets = plan.BroadcastTargets?.Where(id => id != device).ToArray()
             };
         }
     }
@@ -146,7 +188,9 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
                 var name = pairing.AdministratorName ?? remembered?.Name;
                 var address = remembered?.Address ??
                     (IPAddress.TryParse(pairing.Address, out var ip) ? CanonicalAddress(ip) : null);
-                return new Desk(d.Id, name is null || name.Equals(d.Name, StringComparison.OrdinalIgnoreCase) ? d.Name : $"{d.Name} · {name}",
+                var version = online ? station!.Pulse.Version : remembered is { Version: { } display, Build: { } build }
+                    ? new StationVersion(display, build) : null;
+                return new Desk(d.Id, name ?? d.Name,
                     online, online ? station!.Student : null,
                     online && (station!.Pulse.Video || fallback), online && !fallback ? station!.Pulse.VideoError : null,
                     online ? station!.Profile?.Name : null, online ? station!.Profile?.Classroom : null,
@@ -167,7 +211,8 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
                     online ? null : station?.Seen ?? remembered?.LastSeen,
                     online && Active && plan.Focus == d.Id && plan.SeparateCursor && station!.Pulse.CursorSeparated,
                     online && Active && plan.Focus == d.Id ? station!.Pulse.OutputVolume : null, online && station!.Pulse.Workflow,
-                    LockExpires: TimedLock(d.Id, now)?.Expires);
+                    LockExpires: TimedLock(d.Id, now)?.Expires, CloseOpenAppsTools: online && station!.Pulse.CloseOpenAppsTools,
+                    Version: version);
             }).ToArray();
         }
     }
@@ -260,6 +305,37 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
         }
     }
 
+    internal void RegisterBroadcastReader(string? token, Guid session)
+    {
+        lock (gate)
+        {
+            if (token is not null && grants.TryGetValue(token, out var grant) &&
+                grant.Subject.StartsWith("device/", StringComparison.Ordinal) &&
+                AuthorizeMedia(new(token, "read", School.BroadcastPath, "webrtc")) &&
+                BroadcastSnapshotFor(grant.Subject["device/".Length..]) is null)
+            {
+                var device = grant.Subject["device/".Length..];
+                StopBroadcastReader(device);
+                broadcastReaders[device] = session;
+            }
+            else _ = CloseBroadcastReader(session);
+        }
+    }
+
+    private void StopBroadcastReader(string device)
+    {
+        if (broadcastReaders.Remove(device, out var session)) _ = CloseBroadcastReader(session);
+    }
+
+    private static async Task CloseBroadcastReader(Guid session)
+    {
+        try
+        {
+            using var response = await MediaSessions.DeleteAsync($"teacher/whep/{session:D}");
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException) { }
+    }
+
     internal async Task<IResult> RequestFallback(string path, string? token, HttpContext context)
     {
         var response = CheckFallback(path, token, context, context.Request.Query["next"] == "1", out var nextFrame);
@@ -277,6 +353,9 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
         lock (gate)
         {
             if (!AuthorizeMedia(new(token, "read", path, "webrtc"))) return Results.StatusCode(403);
+            if (id == School.BroadcastPath && BroadcastSnapshotFor(grants[token!].Subject["device/".Length..]) is { } frozen &&
+                broadcastImages.TryGetValue(frozen, out var snapshot))
+                return Results.Bytes(snapshot.Bytes, "image/jpeg");
             var now = DateTimeOffset.UtcNow;
             fallbackUntil[id] = now.AddSeconds(3);
             var usable = fallbackFrames.TryGetValue(id, out var frame) && now - frame.Received < TimeSpan.FromSeconds(2);
@@ -304,6 +383,27 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
         lock (gate) return (teacher is null || teacher == owner) && WantsFallback(device, DateTimeOffset.UtcNow);
     }
 
+    internal bool StoreBroadcastSnapshot(string teacher, Guid id, byte[] bytes)
+    {
+        lock (gate)
+        {
+            if (id == Guid.Empty || Active && (owner != teacher || !plan.Broadcast)) return false;
+            if (Active && broadcastImages.ContainsKey(id)) return true;
+            var now = DateTimeOffset.UtcNow;
+            foreach (var expired in pendingBroadcastImages.Where(entry => now - entry.Value.Received >= TimeSpan.FromSeconds(30)).ToArray())
+                pendingBroadcastImages.Remove(expired.Key);
+            if (pendingBroadcastImages.Count >= school.Devices.Length + 2 && !pendingBroadcastImages.ContainsKey(id)) return false;
+            pendingBroadcastImages[id] = new(id, bytes, teacher, now);
+            return true;
+        }
+    }
+
+    internal byte[]? ReadBroadcastSnapshot(string device, Guid id)
+    {
+        lock (gate) return ReceivesBroadcast(device) && BroadcastSnapshotFor(device) == id &&
+            broadcastImages.TryGetValue(id, out var image) ? image.Bytes : null;
+    }
+
     internal void AcceptFallback(string device, byte[] bytes, string? teacher = null)
     {
         lock (gate)
@@ -328,8 +428,14 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
     }
 
     private bool WantsFallback(string device, DateTimeOffset now) =>
-        Active && (device == School.BroadcastPath ? plan.Broadcast : plan.Desks.Contains(device)) &&
+        Active && (device == School.BroadcastPath ? plan.Broadcast && plan.BroadcastSnapshot is null : plan.Desks.Contains(device)) &&
         fallbackUntil.TryGetValue(device, out var until) && until > now;
+
+    private bool ReceivesBroadcast(string device) =>
+        Active && plan.Broadcast && (plan.BroadcastTargets is null || plan.BroadcastTargets.Contains(device, StringComparer.Ordinal));
+
+    private Guid? BroadcastSnapshotFor(string device) =>
+        broadcastStills.TryGetValue(device, out var snapshot) ? snapshot : plan.BroadcastSnapshot;
 
     private bool Allowed(string role, string subject, string path, string action)
     {
@@ -337,7 +443,7 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
         if (role == "teacher")
             return subject == owner && (action == "publish" && plan.Broadcast && path == School.BroadcastPath ||
                 action == "read" && plan.Desks.Any(d => School.DevicePath(d) == path));
-        return role == "device" && (action == "read" && path == School.BroadcastPath && plan.Broadcast ||
+        return role == "device" && (action == "read" && path == School.BroadcastPath && ReceivesBroadcast(subject) ||
             action == "publish" && path == School.DevicePath(subject) && plan.Desks.Contains(subject));
     }
 }
