@@ -306,6 +306,18 @@
                                                 <TextBlock Text="ปิดโปรแกรมที่เปิดอยู่…" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
+                                        <Button Classes="tool-button" Click="OnCloseOpenApps" Tag="Force" HorizontalAlignment="Left">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="close-circle"/>
+                                                <TextBlock Text="บังคับปิดโปรแกรม…" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="tool-button" Click="OnShowDesktop" HorizontalAlignment="Left">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="monitor"/>
+                                                <TextBlock Text="แสดงเดสก์ท็อป" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
                                         <Button Classes="tool-button" Click="OnUpdateProgram" HorizontalAlignment="Left" AutomationProperties.Name="อัปเดตโปรแกรมผ่าน LAN…">
                                             <StackPanel Orientation="Horizontal" Spacing="7">
                                                 <desktop:SolarGlyph Glyph="refresh"/>
@@ -340,7 +352,14 @@
                                                 <TextBlock Text="เริ่มเครื่องใหม่" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
+                                        <Button x:Name="EditWakeMac" Classes="tool-button" Click="OnWakeMac" HorizontalAlignment="Left">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="devices"/>
+                                                <TextBlock Text="ตั้ง MAC เครื่อง…" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
                                     </WrapPanel>
+                                    <TextBlock x:Name="WakeMacStatus" Classes="subtle" TextWrapping="Wrap"/>
                                     <TextBlock Classes="subtle" Text="เวลานับถอยหลังก่อนปิดหรือเริ่มเครื่องใหม่" TextWrapping="Wrap"/>
                                     <UniformGrid Columns="2" ColumnSpacing="10" UseLayoutRounding="False">
                                         <ComboBox x:Name="PowerDelay" Height="46" CornerRadius="14" HorizontalAlignment="Stretch"

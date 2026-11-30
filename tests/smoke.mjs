@@ -358,10 +358,16 @@ try {
     assert.equal(await overviewTile.locator('video').evaluate(video => video.srcObject), null);
     await expanded.evaluate(feed => window.classroomFeeds([{ ...feed, token: '' }]), overview);
     assert.equal(await overviewTile.getAttribute('data-state'), 'cached');
+    await expanded.evaluate(feed => window.classroomFeeds([{ ...feed, paused: true, desktopUnavailable: true }]), overview);
+    assert.equal(await overviewTile.getAttribute('data-state'), 'protected');
+    assert.equal(await overviewTile.locator('.snapshot').evaluate(canvas => canvas.width), 0);
+    assert.equal(await overviewTile.locator('video').evaluate(video => video.srcObject), null);
+    await expanded.evaluate(feed => window.classroomFeeds([feed]), overview);
+    await expanded.waitForFunction(() => document.querySelector('#grid .tile')?.dataset.state === 'live');
     await expanded.evaluate(feed => window.classroomFeeds([{ ...feed, offline: true }]), overview);
     assert.equal(await overviewTile.getAttribute('data-state'), 'offline');
     assert.equal(await overviewTile.locator('.snapshot').evaluate(canvas => canvas.width), 0);
-    console.log('PASS overview retains its last image on pause and restore, hides it when disabled, and clears it when offline');
+    console.log('PASS overview keeps previews on pause and clears them on protected desktop or when offline');
     const focused = { ...incoming[0], id: incoming[0].path, label: 'PC01', focus: true };
     await expanded.setViewportSize({ width: 240, height: 140 });
     await expanded.evaluate(feed => window.classroomFeeds([feed], true, false), focused);

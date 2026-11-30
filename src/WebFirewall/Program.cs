@@ -17,6 +17,8 @@ sealed class FirewallWorker : BackgroundService
         var config = Config.Read([Path.Combine(AppContext.BaseDirectory, "firewall.json")], "firewall.json");
         var token = $"{config.DeviceId}.{config.DeviceKey}";
         var api = new ClassroomApi(config.Origin, config.CertificateSha256) { Token = token };
+        var power = config.CertificateSha256 is { } pin && TlsPin.Valid(pin) && api.Origin.Scheme == "https"
+            ? new PowerService() : null;
         long nextDiscovery = 0;
         using var rules = new BrowserFirewall();
         var leasePath = Path.Combine(AppContext.BaseDirectory, "firewall-lease.json");
@@ -35,6 +37,7 @@ sealed class FirewallWorker : BackgroundService
             {
                 try
                 {
+                    if (power is not null) await power.Poll(api, stoppingToken);
                     if (lease is { Expires: { } deadline } && deadline <= DateTimeOffset.UtcNow)
                     {
                         var addresses = lease.Restore ? await Dns.GetHostAddressesAsync(api.Origin.DnsSafeHost, stoppingToken) : [];

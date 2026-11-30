@@ -4,8 +4,9 @@ namespace Classroom.Client;
 
 public sealed record PowerOrderRequest(string[] Devices, DeviceAction? Action, int Seconds = 0);
 public sealed record PowerOrder(Guid Id, string Device, DeviceAction Action, DateTimeOffset Due, int SecondsLeft,
-    string Status, int? WindowsError = null);
+    string Status, int? WindowsError = null, bool ServiceManaged = false);
 public sealed record PowerReceipt(Guid Id, bool Success, int? WindowsError = null);
+public sealed record PowerServiceDispatch(PowerOrder? Order);
 public sealed record RoomSeat(string Device, Guid Pairing, int Row, int Column, string? Issue = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]

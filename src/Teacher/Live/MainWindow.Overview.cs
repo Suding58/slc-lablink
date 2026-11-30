@@ -93,7 +93,8 @@ public partial class MainWindow
             Label = desk.Name, Focus = false, Control = false, Offline = !desk.Online, Address = desk.Address,
             IdentityLabel = desk.Online ? OverviewUser(desk) : null,
             LastSeenLabel = desk.LastSeen is { } seen ? $"เชื่อมต่อล่าสุด {seen.ToLocalTime():dd/MM HH:mm}" : null,
-            CaptureError = desk.VideoError, Paused = !OverviewStreaming, ImagesHidden = overviewImages.IsChecked != true,
+            CaptureError = desk.VideoError, Paused = !OverviewStreaming || desk.DesktopUnavailable,
+            ImagesHidden = overviewImages.IsChecked != true, DesktopUnavailable = desk.DesktopUnavailable,
             SnapshotKey = $"{desk.PairingId:N}:{desk.Student}:{desk.Entry}"
         }).ToArray();
 
@@ -101,6 +102,7 @@ public partial class MainWindow
     {
         if (!desk.Online) return "offline";
         if (overviewImages.IsChecked != true) return "disabled";
+        if (desk.DesktopUnavailable) return "protected";
         return overviewFrames.GetValueOrDefault(desk.Id) switch
         {
             "live" or "fallback" => "live",
@@ -116,13 +118,14 @@ public partial class MainWindow
         "waiting" => "รอภาพ",
         "cached" => "ภาพล่าสุด",
         "disabled" => "ปิดภาพสด",
+        "protected" => "Windows ป้องกันจอ",
         "stale" => "ภาพค้าง",
         _ => "ออฟไลน์"
     };
 
     private void UpdateOverviewFrame(string id, string? state)
     {
-        if (state is not ("live" or "fallback" or "waiting" or "stale" or "cached" or "disabled" or "offline") ||
+        if (state is not ("live" or "fallback" or "waiting" or "stale" or "cached" or "disabled" or "offline" or "protected") ||
             !desks.Any(desk => desk.Id == id) || overviewFrames.GetValueOrDefault(id) == state) return;
         overviewFrames[id] = state;
         RefreshDeskList();
@@ -179,6 +182,7 @@ public partial class MainWindow
         {
             "live" => (dark ? "#4A2F45" : "#FFEDF1", dark ? "#FFADBA" : "#A52B43", ""),
             "waiting" or "cached" => (dark ? "#4D3A25" : "#FFF0DA", dark ? "#FFD29A" : "#8D510D", "clock-circle"),
+            "protected" => (dark ? "#4D3A25" : "#FFF0DA", dark ? "#FFD29A" : "#8D510D", "lock"),
             "stale" => (dark ? "#54302D" : "#FFEEE9", dark ? "#FFBEB0" : "#983B29", "refresh"),
             _ => (dark ? "#293D58" : "#EAF0F6", dark ? "#BECDE3" : "#4B627D", "monitor-off")
         };
@@ -205,8 +209,9 @@ public partial class MainWindow
             overviewFilters[2].Content = $"ออฟไลน์ {offline}";
         }
         var imagesEnabled = overviewImages.IsChecked == true;
-        var waiting = online - live - stale - cached;
-        var counts = new[] { live, waiting, cached, stale, offline, imagesEnabled ? 1 : 0 };
+        var protectedCount = desks.Count(desk => OverviewState(desk) == "protected");
+        var waiting = online - live - stale - cached - protectedCount;
+        var counts = new[] { live, waiting, cached, stale, offline, protectedCount, imagesEnabled ? 1 : 0 };
         if (overviewCounts.SequenceEqual(counts) && overviewBadges.Children.Count > 0) return;
         overviewCounts = counts;
         overviewBadges.Children.Clear();
@@ -215,6 +220,7 @@ public partial class MainWindow
             overviewBadges.Children.Add(OverviewBadge("live", $"ภาพสด {live}"));
             overviewBadges.Children.Add(OverviewBadge("waiting", $"รอภาพ {waiting}"));
             if (cached + stale > 0) overviewBadges.Children.Add(OverviewBadge("cached", $"รออัปเดต {cached + stale}"));
+            if (protectedCount > 0) overviewBadges.Children.Add(OverviewBadge("protected", $"พักภาพ {protectedCount}"));
         }
         else overviewBadges.Children.Add(OverviewBadge("disabled", "ปิดภาพสด"));
         overviewBadges.Children.Add(OverviewBadge("offline", $"ออฟไลน์ {offline}"));
@@ -244,6 +250,7 @@ public partial class MainWindow
             "stale" => "ออนไลน์ · เคยได้รับภาพแต่ภาพหยุดอัปเดต",
             "cached" => "ออนไลน์ · กำลังแสดงภาพล่าสุดที่ได้รับ",
             "disabled" => "ออนไลน์ · ปิดภาพสดในกริด",
+            "protected" => "ออนไลน์ · Windows พักภาพและการควบคุม ตรวจหน้าจอที่เครื่องผู้ใช้",
             "waiting" => desk.VideoError ?? "ออนไลน์ · ยังไม่ได้รับภาพ",
             _ => "ออฟไลน์"
         };

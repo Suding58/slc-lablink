@@ -44,6 +44,7 @@ public partial class ScreenWindow : Window
     private bool online;
     private bool connected = true;
     private bool stationLocked;
+    private bool desktopUnavailable;
     private bool live;
     private bool fallbackLive;
     private bool frameStale;
@@ -251,9 +252,10 @@ public partial class ScreenWindow : Window
         reportedVolume = desk?.OutputVolume;
         ReadVolumeLevel();
         stationLocked = desk is { AppliedLocks: not StationLocks.None };
+        desktopUnavailable = desk?.DesktopUnavailable == true;
         captureError = online ? desk?.VideoError : null;
         if (stationMark.Content is null || wasOnline != online) stationMark.Content = DesktopTheme.DeviceMark(online);
-        if ((!online || stationLocked) && ControlRequested) ViewOnly.IsChecked = true;
+        if ((!online || stationLocked || desktopUnavailable) && ControlRequested) ViewOnly.IsChecked = true;
         if (!supportsAudio) audio?.Stop(this);
         if (desk?.Online == true)
         {
@@ -301,13 +303,14 @@ public partial class ScreenWindow : Window
 
     private void UpdateStatus()
     {
-        var hasImage = (live || fallbackLive) && connected && online;
+        var hasImage = (live || fallbackLive) && connected && online && !desktopUnavailable;
         var controlling = IsStreaming && hasImage && !stationLocked && feed?.Control == true && ControlRequested;
         if (CanSendInput && !controlling) InputRevision++;
         CanSendInput = controlling;
         var (title, detail, tone) = playerError is not null ? ("เปิดตัวเล่นภาพสดไม่สำเร็จ", playerError, "error") :
             !connected ? ("กำลังเชื่อมต่อเซิร์ฟเวอร์ใหม่", "ระบบจะลองเชื่อมต่อภาพอีกครั้งเมื่อเซิร์ฟเวอร์พร้อม", "waiting") :
             !online ? ("เครื่องผู้ใช้ออฟไลน์", $"{DeviceId.ToUpperInvariant()} ยังไม่เชื่อมต่อกับเซิร์ฟเวอร์", "offline") :
+            desktopUnavailable ? ("Windows พักภาพและการควบคุม", "ตรวจหน้าจอที่เครื่องผู้ใช้ เช่น หน้าต่าง UAC หรือหน้าล็อก Windows", "waiting") :
             frameStale ? ("ออนไลน์ · ภาพหยุดอัปเดต", captureError ?? "เคยได้รับภาพแล้ว ระบบกำลังลองเชื่อมต่อภาพใหม่", "waiting") :
             ("ออนไลน์ · กำลังรอภาพ", captureError ?? $"เชื่อมต่อกับ {DeviceId.ToUpperInvariant()} แล้ว ระบบกำลังรอภาพจากเครื่อง", "waiting");
         initialTitle.Text = title;

@@ -7,7 +7,7 @@ namespace Classroom.Server;
 sealed class StationPairings
 {
     private sealed record Saved(Guid Id, string? KeyHash, string? Address, DateTimeOffset? PairedAt,
-        string? AdministratorName = null);
+        string? AdministratorName = null, string? WakeMac = null);
     private readonly object gate = new();
     private readonly string path;
     private readonly Dictionary<string, Device> devices;
@@ -65,7 +65,7 @@ sealed class StationPairings
         lock (gate)
             return devices.Values.Where(device => entries.GetValueOrDefault(device.Id)?.KeyHash is not null)
                 .Select(device => new StationPairing(device.Id, entries[device.Id].Id, entries[device.Id].Address,
-                    entries[device.Id].PairedAt, entries[device.Id].AdministratorName)).ToArray();
+                    entries[device.Id].PairedAt, entries[device.Id].AdministratorName, entries[device.Id].WakeMac)).ToArray();
     }
 
     public string? AdministratorName(string id)
@@ -84,6 +84,19 @@ sealed class StationPairings
             {
                 [id] = current with { AdministratorName = name }
             };
+            Save(next);
+            return true;
+        }
+    }
+
+    public bool SetWakeMac(string id, Guid pairingId, string? mac)
+    {
+        lock (gate)
+        {
+            if (entries.GetValueOrDefault(id) is not { KeyHash: not null } current || current.Id != pairingId)
+                return false;
+            if (current.WakeMac == mac) return true;
+            var next = new Dictionary<string, Saved>(entries, StringComparer.Ordinal) { [id] = current with { WakeMac = mac } };
             Save(next);
             return true;
         }

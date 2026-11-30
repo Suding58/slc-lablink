@@ -123,11 +123,25 @@ try {
   assert.ok((await pulse(one)).lockSeconds > 0);
 
   const request = (action, devices) => teacher('/power', { json: { action, devices, seconds: action === null ? 0 : 10 } });
+  const wakeMac = '/api/teacher/tools/wake-mac/pc01';
+  const macChange = { pairingId: d1.pairingId, mac: '02:AA:BB:CC:DD:01' };
+  await call(wakeMac, one, { json: macChange, expected: 403 });
+  await call(wakeMac, admin, { json: { ...macChange, pairingId: randomUUID() }, expected: 409 });
+  await call(wakeMac, admin, { json: { ...macChange, mac: 'FF:FF:FF:FF:FF:FF' }, expected: 400 });
+  await call(wakeMac, admin, { json: macChange, expected: 204 });
+  const wakeDesk = (await call('/api/teacher/desks', admin)).find(item => item.id === 'pc01');
+  assert.equal(wakeDesk.wakeMac, '02AABBCCDD01');
+  assert.equal(wakeDesk.wakeSupported, true);
+  await station('/power/service', two);
   const [cancelled] = await request(2, ['pc01']);
   const [reboot] = await request(3, ['pc02']);
+  assert.equal(cancelled.serviceManaged, false);
+  assert.equal(reboot.serviceManaged, true);
   const claim = '/power/' + reboot.id + '/claim';
+  const serviceClaim = '/power/service/' + reboot.id + '/claim';
   await station(claim, two, { json: {}, expected: 409 });
   await station(claim, one, { json: {}, expected: 409 });
+  await station(serviceClaim, two, { json: {}, expected: 409 });
   assert.ok((await pulse(one)).power?.secondsLeft > 0);
   assert.equal((await request(null, ['pc01']))[0].status, 'cancelled');
   assert.equal((await pulse(one)).power, null);
@@ -136,9 +150,13 @@ try {
   const [afterOne, afterTwo] = await Promise.all(tokens.map(pulse));
   assert.equal(afterOne.lockSeconds, null);
   assert.equal(afterTwo.power?.secondsLeft, 0);
+  assert.equal((await station('/power/service', two)).order.id, reboot.id);
+  assert.equal((await station('/power/service', one)).order, null);
   await station('/power/' + cancelled.id + '/claim', one, { json: {}, expected: 409 });
-  assert.equal(await station(claim, two, { json: {} }), 3);
   await station(claim, two, { json: {}, expected: 409 });
+  await station(serviceClaim, one, { json: {}, expected: 409 });
+  assert.equal(await station(serviceClaim, two, { json: {} }), 3);
+  await station(serviceClaim, two, { json: {}, expected: 409 });
   await station('/power/report', two, { json: { id: reboot.id, success: true }, expected: 204 });
   assert.equal(await station('/power/' + shutdown.id + '/claim', one, { json: {} }), 2);
   await station('/power/report', one, { json: { id: shutdown.id, success: true, windowsError: 1314 }, expected: 400 });
@@ -158,6 +176,9 @@ try {
   assert.equal((await teacher('/help')).length, 1);
   assert.equal(await call(download, admin), 'assignment');
   assert.deepEqual(await teacher('/power'), []);
+  assert.equal((await call('/api/teacher/desks', admin)).find(desk => desk.id === 'pc01').wakeMac, '02AABBCCDD01');
+  await call(wakeMac, admin, { json: { ...macChange, mac: null }, expected: 204 });
+  assert.equal((await call('/api/teacher/desks', admin)).find(desk => desk.id === 'pc01').wakeMac, null);
   console.log('PASS seat, help and file data survive server restart, power orders do not');
 
   await call('/api/teacher/workflow/map', one, { expected: 403 });

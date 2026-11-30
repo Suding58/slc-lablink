@@ -115,6 +115,34 @@ try {
   assert.ok(updated.some(item => item.device === 'pc02' && item.status === 'done' && item.detail.includes('1.0.2')));
   assert.ok(updated.some(item => item.device === 'pc01' && item.status === 'done' && item.id === queuedUpdate[0].id));
   console.log('PASS chosen station names, reported versions, administrator-only LAN updates, scoped receipts and duplicate prevention');
+  await writeFile(join(publication, '1.6.73.zip'), packageBytes);
+  await writeFile(join(publication, 'release.json'), JSON.stringify({
+    role: 'student', version: '1.6.73', displayVersion: '1.0.2', bytes: packageBytes.length,
+    sha256: createHash('sha256').update(packageBytes).digest('hex')
+  }));
+  const reportUpdate = (token, task, success) => desk(token, '/report',
+    { code: 204, body: { id: task.id, success, message: 'update finished' } });
+  await tap('action', { body: { ...update, updateMode: 99 }, code: 400 });
+  await tap('action', { body: { devices: ['pc01'], kind: 5, value: 30, updateMode: 0 }, code: 400 });
+  await tap('action', { body: { ...update, devices: ['pc02', 'pc01'], updateMode: 0 } });
+  await tap('action', { body: { devices: ['pc01'], kind: 7, value: 1 } });
+  const [unrelated] = (await (await desk(one)).json()).tasks;
+  assert.equal(unrelated.kind, 7);
+  await reportUpdate(one, unrelated, true);
+  assert.deepEqual((await (await desk(one)).json()).tasks, []);
+  const [sequentialFirst] = (await (await desk(two)).json()).tasks;
+  assert.equal(sequentialFirst.kind, 13);
+  assert.deepEqual((await (await desk(one)).json()).tasks, []);
+  await reportUpdate(two, sequentialFirst, false);
+  const [sequentialSecond] = (await (await desk(one)).json()).tasks;
+  assert.equal(sequentialSecond.kind, 13);
+  assert.equal(sequentialSecond.text, '1.6.73');
+  await reportUpdate(one, sequentialSecond, true);
+  await tap('action', { body: { ...update, updateMode: 1 } });
+  const parallelTasks = await Promise.all(tokens.map(async token => (await (await desk(token)).json()).tasks));
+  assert.deepEqual(parallelTasks.map(tasks => tasks.map(task => task.kind)), [[13], [13]]);
+  await Promise.all(tokens.map((token, index) => reportUpdate(token, parallelTasks[index][0], true)));
+  console.log('PASS sequential LAN updates wait for results in request order and parallel mode releases both stations');
   await Promise.all(tokens.map(ping));
   await tap('recent', { token: one, code: 403 });
   const noticePath = '/api/teacher/screen-notices';
@@ -205,6 +233,32 @@ try {
   const closeResults = (await (await tap('recent')).json()).filter(item => item.action === 'CloseOpenApps');
   assert.ok(closeResults.some(item => item.device === 'pc01' && item.status === 'done'));
   assert.ok(closeResults.some(item => item.device === 'pc02' && item.status === 'failed'));
+  const desktopPulse = (unavailable = false) => call('/api/station/pulse', {
+    token: one, body: { video: true, management: true, desktopActions: true, desktopUnavailable: unavailable }
+  });
+  await desktopPulse();
+  for (const kind of [14, 15]) {
+    await tap('action', { token: one, body: { devices: ['pc01'], kind }, code: 403 });
+    await tap('action', { body: { devices: ['pc01'], kind, text: 'not allowed' }, code: 400 });
+    await tap('action', { body: { devices: ['pc01', 'pc02'], kind } });
+    const [desktopCommand] = (await (await desk(one)).json()).tasks;
+    assert.equal(desktopCommand.kind, kind);
+    assert.deepEqual((await (await desk(two)).json()).tasks, []);
+    await desk(one, '/report', { code: 204, body: { id: desktopCommand.id, success: true, message: 'received' } });
+  }
+  const plan = body => call('/api/teacher/plan', { token: teacher, body, code: 204 });
+  const input = code => call('/api/teacher/input/pc01', { token: teacher, body: { kind: 'key', key: 65 }, code });
+  await plan({ desks: ['pc01'], focus: 'pc01', control: true, broadcast: false });
+  await input(204);
+  await desktopPulse(true);
+  const secureDesk = (await (await call('/api/teacher/desks', { token: teacher })).json()).find(item => item.id === 'pc01');
+  assert.equal(secureDesk.desktopUnavailable, true);
+  assert.equal(secureDesk.video, false);
+  await input(403);
+  await tap('action', { body: { devices: ['pc01'], kind: 15 } });
+  assert.deepEqual((await (await desk(one)).json()).tasks, []);
+  await plan({ desks: [], control: false, broadcast: false });
+  console.log('PASS desktop actions are scoped and video, remote input and Show Desktop pause during protected desktop');
   await ping(one);
   assert.equal((await (await tap('web-status')).json()).find(row => row.device === 'pc01').status, 'pending');
   await call('/api/station/pulse', {

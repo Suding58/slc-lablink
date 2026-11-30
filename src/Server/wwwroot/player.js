@@ -57,12 +57,13 @@ function state(feed, value) {
     const offline = value === 'offline';
     const stale = value === 'stale';
     const disabled = value === 'disabled';
+    const protectedDesktop = value === 'protected';
     const focused = feed.spec.focus && viewerStatus;
     feed.badge.dataset.tone = focused ? viewerStatus.tone : offline || disabled ? 'offline' : 'waiting';
     feed.badgeIcon.firstElementChild.setAttribute('href', 'player-menu-icons.svg#' + (offline || disabled ? 'monitor-off' : 'clock-circle'));
-    feed.badgeTitle.textContent = focused ? viewerStatus.title : offline ? 'เครื่องออฟไลน์' :
+    feed.badgeTitle.textContent = protectedDesktop ? 'Windows พักภาพและการควบคุม' : focused ? viewerStatus.title : offline ? 'เครื่องออฟไลน์' :
       disabled ? 'ปิดภาพสด' : stale ? 'ออนไลน์ · ภาพหยุดอัปเดต' : 'ออนไลน์ · รอภาพ';
-    feed.badgeDetail.textContent = focused ? viewerStatus.detail :
+    feed.badgeDetail.textContent = protectedDesktop ? 'ตรวจหน้าจอที่เครื่องผู้ใช้ เช่น UAC หรือหน้าล็อก Windows' : focused ? viewerStatus.detail :
       offline ? feed.spec.lastSeenLabel ?? '' : disabled ? '' : feed.spec.captureError ??
       (stale ? 'เคยได้รับภาพแล้ว กำลังลองเชื่อมต่อภาพใหม่' : 'ยังไม่ได้รับภาพจากเครื่องนี้');
   }
@@ -616,7 +617,7 @@ function update(specs, expanded = false, actualPixels = false) {
       if (feed.pc) disposeConnection(feed);
       clearFallback(feed);
     }
-    if (feed.snapshot && (spec.offline || spec.snapshotKey !== feed.spec.snapshotKey)) {
+    if (feed.snapshot && (spec.offline || spec.desktopUnavailable || spec.snapshotKey !== feed.spec.snapshotKey)) {
       feed.snapshot.width = feed.snapshot.height = 0;
       feed.nextSnapshot = 0;
       feed.hadImage = false;
@@ -640,7 +641,7 @@ function update(specs, expanded = false, actualPixels = false) {
       feed.waitingSince = performance.now();
       state(feed, 'offline');
     } else if (spec.paused) {
-      state(feed, spec.imagesHidden ? 'disabled' : waitingState(feed));
+      state(feed, spec.imagesHidden ? 'disabled' : spec.desktopUnavailable ? 'protected' : waitingState(feed));
     } else {
       if (resumed) {
         feed.waitingSince = performance.now();

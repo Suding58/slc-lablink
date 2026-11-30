@@ -20,9 +20,10 @@ public sealed record EnrollmentRequest(Guid Id, string DeviceId, string Address,
 public sealed record EnrollmentStatus(string State, string? DeviceId = null);
 public sealed record EnrollmentDecision(bool Approve, string? Code = null);
 public sealed record StationPairing(string DeviceId, Guid PairingId, string? Address, DateTimeOffset? PairedAt,
-    string? AdministratorName = null);
+    string? AdministratorName = null, string? WakeMac = null);
 public sealed record ReleaseStationPairing(Guid PairingId);
 public sealed record RenamePairedStation(Guid PairingId, string? Name);
+public sealed record SetStationWakeMac(Guid PairingId, string? Mac);
 public sealed record ImportStationProfile(string DeviceId, string Key);
 public sealed record RoomSetupStatus(DateTimeOffset? Expires);
 public sealed record RoomSetupRequest(string Token, string InstallationSecret);

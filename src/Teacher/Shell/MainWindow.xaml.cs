@@ -229,14 +229,16 @@ public partial class MainWindow : Window
                 {
                     var ticket = await api.Post<MediaTicket>("api/media/ticket", new MediaRequest($"desk-{desk.Id}", "read"));
                     return new Feed(desk.Id, $"{desk.Name} · {desk.StudentLabel()}", ticket.Path, ticket.Token,
-                        focused, controls, desk.ExtendedViewer, native && focused, Address: desk.Address,
+                        focused, controls && !desk.DesktopUnavailable, desk.ExtendedViewer, native && focused, Address: desk.Address,
+                        Paused: desk.DesktopUnavailable, DesktopUnavailable: desk.DesktopUnavailable,
                         SeparateCursor: focused && desk.CursorSeparated);
                 }
                 catch (Exception error) when (IsTemporary(error))
                 {
                     return lastFeeds.TryGetValue(desk.Id, out var previous) &&
                         previous.NativeCapture == (native && focused)
-                            ? previous with { Focus = focused, Control = controls, Address = desk.Address } : null;
+                            ? previous with { Focus = focused, Control = controls && !desk.DesktopUnavailable, Address = desk.Address,
+                                Paused = desk.DesktopUnavailable, DesktopUnavailable = desk.DesktopUnavailable } : null;
                 }
             }));
             if (closing || credential != api.Token || revision != viewerRevision) return;

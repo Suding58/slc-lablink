@@ -7,7 +7,7 @@ using NAudio.Wave;
 namespace Classroom.Student;
 
 internal sealed class StationTools(ClassroomApi api, string storage, Action<string> notify, Action policyChanged,
-    Action<bool> audioChanged, Func<string> allowGuest, Func<string> signOut) : IDisposable
+    Action<bool> audioChanged, Func<string> allowGuest, Func<string> signOut, Func<bool> canShowDesktop) : IDisposable
 {
     private volatile AccessSettings settings = AccessSettings.Open;
     private readonly WindowsWebPolicy nativeWeb = new();
@@ -142,13 +142,22 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
                 using var process = Process.Start(launch) ?? throw new InvalidOperationException("เปิดตัวช่วยอัปเดตไม่สำเร็จ");
                 return null;
             }
-            if (task.Kind == DeviceAction.CloseOpenApps)
+            if (task.Kind is DeviceAction.CloseOpenApps or DeviceAction.ForceCloseOpenApps or DeviceAction.ShowDesktop)
             {
-                var (requested, failed) = OpenApplicationWindows.RequestClose(stop);
-                var message = failed > 0 ? $"ส่งคำขอปิด {requested} หน้าต่าง · Windows ไม่รับอีก {failed} หน้าต่าง"
-                    : requested > 0 ? $"ส่งคำขอปิดแล้ว {requested} หน้าต่าง · บางโปรแกรมอาจรอให้บันทึกงาน"
-                    : "ไม่มีหน้าต่างโปรแกรมที่เปิดอยู่";
-                return new TaskReport(task.Id, failed == 0, message);
+                if (!InteractiveDesktop.IsAvailable())
+                    throw new InvalidOperationException("Windows พักการเข้าถึงเดสก์ท็อป");
+                if (task.Kind == DeviceAction.ShowDesktop)
+                {
+                    if (!canShowDesktop())
+                        throw new InvalidOperationException("แสดงเดสก์ท็อปไม่ได้ขณะล็อกจอ รับชมเต็มจอ หรือรอเข้าสู่ระบบ");
+                    return new TaskReport(task.Id, true, InteractiveDesktop.Show());
+                }
+                var (closed, forced, remaining) = await OpenApplicationWindows.Close(task.Kind == DeviceAction.ForceCloseOpenApps, stop);
+                var message = $"ปิดแล้ว {closed} โปรแกรม" + (forced > 0 ? $" · สั่งบังคับปิด {forced}" : "");
+                if (remaining.Length > 0)
+                    message += " · ยังเปิดอยู่: " + string.Join(", ", remaining);
+                else if (closed == 0) message = "ไม่มีหน้าต่างโปรแกรมที่เปิดอยู่";
+                return new TaskReport(task.Id, remaining.Length == 0, message.Length > 180 ? message[..177] + "..." : message);
             }
             var detail = task.Kind switch
             {

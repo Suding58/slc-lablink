@@ -181,24 +181,26 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
                 stations.TryGetValue(d.Id, out var station);
                 var online = station is not null && station.Seen > onlineSince;
                 var now = DateTimeOffset.UtcNow;
-                var fallback = online && WantsFallback(d.Id, now) &&
+                var desktopUnavailable = online && station!.Pulse.DesktopUnavailable;
+                var fallback = online && !desktopUnavailable && WantsFallback(d.Id, now) &&
                     fallbackFrames.TryGetValue(d.Id, out var frame) && now - frame.Received < TimeSpan.FromSeconds(2);
                 var remembered = connectedStations.GetValueOrDefault(d.Id);
                 var pairing = paired[d.Id];
                 var name = pairing.AdministratorName ?? remembered?.Name;
+                var wakeMac = WakeOnLan.NormalizeMac(pairing.WakeMac ?? d.WakeMac);
                 var address = remembered?.Address ??
                     (IPAddress.TryParse(pairing.Address, out var ip) ? CanonicalAddress(ip) : null);
                 var version = online ? station!.Pulse.Version : remembered is { Version: { } display, Build: { } build }
                     ? new StationVersion(display, build) : null;
                 return new Desk(d.Id, name ?? d.Name,
                     online, online ? station!.Student : null,
-                    online && (station!.Pulse.Video || fallback), online && !fallback ? station!.Pulse.VideoError : null,
+                    online && !desktopUnavailable && (station!.Pulse.Video || fallback), online && !fallback ? station!.Pulse.VideoError : null,
                     online ? station!.Profile?.Name : null, online ? station!.Profile?.Classroom : null,
                     online && station!.Pulse.ExtendedViewer, online && station!.Pulse.PresentationModes,
                     online && station!.Pulse.LockControls,
                     online && station!.Pulse.LockControls ? station.Pulse.AppliedLocks : StationLocks.None,
                     online && station!.Pulse.Management, online && station!.Pulse.WebManagement,
-                    Management.CanWake(d),
+                    Management.CanWake(d with { WakeMac = wakeMac }),
                     online && station!.Pulse.WebManagement ? station.Pulse.WebRevision : null,
                     online && station!.Pulse.WebManagement && station.Pulse.WebRuleFailed,
                     online && station!.Pulse.ClassroomWeb,
@@ -212,7 +214,8 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
                     online && Active && plan.Focus == d.Id && plan.SeparateCursor && station!.Pulse.CursorSeparated,
                     online && Active && plan.Focus == d.Id ? station!.Pulse.OutputVolume : null, online && station!.Pulse.Workflow,
                     LockExpires: TimedLock(d.Id, now)?.Expires, CloseOpenAppsTools: online && station!.Pulse.CloseOpenAppsTools,
-                    Version: version);
+                    Version: version, WakeMac: wakeMac, DetectedWakeMac: WakeOnLan.NormalizeMac(station?.Pulse.DetectedWakeMac),
+                    DesktopUnavailable: desktopUnavailable, DesktopActions: online && station!.Pulse.DesktopActions);
             }).ToArray();
         }
     }
@@ -220,7 +223,8 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
     public bool CanControl(string credential, string device)
     {
         lock (gate) return Active && owner == credential && plan.Control && plan.Focus == device &&
-            stations.TryGetValue(device, out var station) && station.Seen > DateTimeOffset.UtcNow.AddSeconds(-4) &&
+            stations.TryGetValue(device, out var station) && !station.Pulse.DesktopUnavailable &&
+            station.Seen > DateTimeOffset.UtcNow.AddSeconds(-4) &&
             (!station.Pulse.LockControls || RequestedLocks(device) == StationLocks.None);
     }
 

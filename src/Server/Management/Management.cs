@@ -12,8 +12,10 @@ namespace Classroom.Server;
 sealed class Management(School school, Room room)
 {
     private sealed record Work(DeviceTask Task, string Device, string Status, string Detail,
-        DateTimeOffset Created, DateTimeOffset Deadline, Guid Batch, SharedFile? File = null);
+        DateTimeOffset Created, DateTimeOffset Deadline, Guid Batch, SharedFile? File = null,
+        LanUpdateMode? UpdateMode = null, long UpdateOrder = 0, DateTimeOffset? Started = null, DateTimeOffset? Finished = null);
     private sealed record SharedFile(byte[] Content);
+    private static readonly TimeSpan UpdateTimeout = TimeSpan.FromMinutes(8);
     private readonly Dictionary<Guid, Work> work = [];
     private readonly Dictionary<string, (StationInventory Value, DateTimeOffset Seen)> inventories = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (FirewallReport Value, DateTimeOffset Seen)> firewall = new(StringComparer.Ordinal);
@@ -52,6 +54,7 @@ sealed class Management(School school, Room room)
     private string? audioDevice;
     private DateTimeOffset audioExpiry;
     private long audioSequence;
+    private long updateOrder;
 
     public void ReleaseStation(string device)
     {
@@ -193,10 +196,12 @@ sealed class Management(School school, Room room)
 
     public IResult Send(ActionRequest request)
     {
-        if (!Targets(request.Devices) || !Valid(request)) return Results.BadRequest();
+        if (!Targets(request.Devices) || !Valid(request) || (request.UpdateMode is { } mode &&
+            (request.Kind != DeviceAction.UpdateProgram || !Enum.IsDefined(mode)))) return Results.BadRequest();
         if (request.Kind == DeviceAction.Wake)
         {
-            var pending = new List<(Guid Id, Device Device)>();
+            var pending = new List<(Guid Id, Device Device, string? Address)>();
+            var paired = room.Desks().ToDictionary(desk => desk.Id);
             var batch = Guid.NewGuid();
             lock (gate)
             {
@@ -206,18 +211,22 @@ sealed class Management(School school, Room room)
                     if (work.Values.Any(item => item.Device == id && item.Task.Kind == DeviceAction.Wake && item.Status == "sent"))
                         continue;
                     if (Add(id, request.Kind, null, null, null, "sent", "กำลังส่งคำสั่งเปิดเครื่อง", batch) is { } job)
-                        pending.Add((job, school.Devices.First(device => device.Id == id)));
+                    {
+                        var device = school.Devices.First(item => item.Id == id);
+                        var desk = paired.GetValueOrDefault(id);
+                        pending.Add((job, device with { WakeMac = desk?.WakeMac ?? device.WakeMac }, desk?.Address));
+                    }
                 }
             }
-            foreach (var (id, device) in pending) _ = CompleteWake(id, device);
+            foreach (var (id, device, address) in pending) _ = CompleteWake(id, device, address);
             return Results.NoContent();
         }
-        return Queue(request.Devices, request.Kind, request.Text, request.Value);
+        return Queue(request.Devices, request.Kind, request.Text, request.Value, updateMode: request.UpdateMode);
     }
 
-    private async Task CompleteWake(Guid id, Device device)
+    private async Task CompleteWake(Guid id, Device device, string? address)
     {
-        var (sent, detail) = await PowerOn(device, CancellationToken.None);
+        var (sent, detail) = await PowerOn(device, address, CancellationToken.None);
         lock (gate)
             if (work.TryGetValue(id, out var item))
                 work[id] = item with { Status = sent ? "submitted" : "failed", Detail = detail };
@@ -230,7 +239,8 @@ sealed class Management(School school, Room room)
         DeviceAction.SetVolume => request.Value is >= 0 and <= 100,
         DeviceAction.AdjustVolume => request.Value is >= -50 and <= 50 and not 0,
         DeviceAction.SetMute => request.Value is 0 or 1,
-        DeviceAction.SignOut or DeviceAction.CloseOpenApps or DeviceAction.UpdateProgram =>
+        DeviceAction.SignOut or DeviceAction.CloseOpenApps or DeviceAction.UpdateProgram or
+            DeviceAction.ForceCloseOpenApps or DeviceAction.ShowDesktop =>
             request.Text is null && request.Value is null,
         DeviceAction.Wake or DeviceAction.AllowGuest => true,
         _ => false
@@ -267,7 +277,7 @@ sealed class Management(School school, Room room)
     }
 
     private IResult Queue(string[] devices, DeviceAction kind, string? text, int? value, SharedFile? file = null,
-        FileDestination? destination = null)
+        FileDestination? destination = null, LanUpdateMode? updateMode = null)
     {
         var online = room.Desks().Where(desk => desk.Online).ToDictionary(desk => desk.Id);
         var release = kind == DeviceAction.UpdateProgram ? LanReleases.Current("student") : null;
@@ -292,6 +302,13 @@ sealed class Management(School school, Room room)
                     issue = $"อัปเดต {ProductIdentity.StudentDisplayName} เพื่อรองรับคำสั่งออกจากระบบ";
                 if (issue is null && kind == DeviceAction.CloseOpenApps && !desk!.CloseOpenAppsTools)
                     issue = $"อัปเดต {ProductIdentity.StudentDisplayName} เพื่อรองรับคำสั่งปิดโปรแกรมที่เปิดอยู่";
+                if (issue is null && kind is DeviceAction.ForceCloseOpenApps or DeviceAction.ShowDesktop)
+                {
+                    if (!desk!.DesktopActions) issue = $"อัปเดต {ProductIdentity.StudentDisplayName} เพื่อใช้คำสั่งนี้";
+                    else if (desk.DesktopUnavailable) issue = "Windows พักการเข้าถึงเดสก์ท็อป";
+                    else if (kind == DeviceAction.ShowDesktop && desk.AppliedLocks.HasFlag(StationLocks.Screen))
+                        issue = "เครื่องถูกล็อกหน้าจออยู่";
+                }
                 if (issue is null && kind == DeviceAction.UpdateProgram)
                 {
                     if (release is null) issue = "ยังไม่มีชุดอัปเดตสำหรับเครื่องผู้ใช้ที่เผยแพร่ผ่าน LAN";
@@ -324,22 +341,27 @@ sealed class Management(School school, Room room)
                     continue;
                 }
                 Add(id, kind, release?.Version ?? text, value, eligible ? file : null,
-                    eligible ? "queued" : desk is null ? "offline" : "failed", issue ?? "รอเครื่องรับคำสั่ง", batch, destination);
+                    eligible ? "queued" : desk is null ? "offline" : "failed",
+                    issue ?? (kind == DeviceAction.UpdateProgram ? "รอคิวอัปเดต" : "รอเครื่องรับคำสั่ง"), batch, destination,
+                    kind == DeviceAction.UpdateProgram ? updateMode ?? LanUpdateMode.Parallel : null);
             }
+            if (kind == DeviceAction.UpdateProgram) AdvanceUpdates(DateTimeOffset.UtcNow);
             return Results.Ok(true);
         }
     }
 
     private Guid? Add(string device, DeviceAction kind, string? text, int? value, SharedFile? file, string status, string detail, Guid batch,
-        FileDestination? destination = null)
+        FileDestination? destination = null, LanUpdateMode? updateMode = null)
     {
         if (work.Count >= 600 && work.Values.Where(item => item.Status is not ("queued" or "sent"))
             .MinBy(item => item.Created) is { } oldest) work.Remove(oldest.Task.Id);
         if (work.Count >= 600) return null;
         var task = new DeviceTask(Guid.NewGuid(), kind, text, value, destination);
         var now = DateTimeOffset.UtcNow;
-        work.Add(task.Id, new(task, device, status, detail, now,
-            now.AddSeconds(kind == DeviceAction.UpdateProgram ? 480 : file is null ? 25 : 90), batch, file));
+        var deadline = updateMode is not null && status == "queued"
+            ? DateTimeOffset.MaxValue : now.AddSeconds(file is null ? 25 : 90);
+        work.Add(task.Id, new(task, device, status, detail, now, deadline, batch, file, updateMode,
+            updateMode is null ? 0 : ++updateOrder));
         return task.Id;
     }
 
@@ -348,11 +370,14 @@ sealed class Management(School school, Room room)
         lock (gate)
         {
             Sweep();
-            var pending = work.Values.Where(item => item.Device == device && item.Status == "queued")
+            var now = DateTimeOffset.UtcNow;
+            var pending = work.Values.Where(item => item.Device == device && item.Status == "queued" &&
+                    item.Deadline != DateTimeOffset.MaxValue)
                 .OrderBy(item => item.Created).Take(1).ToArray();
             foreach (var item in pending)
-                work[item.Task.Id] = item with { Status = "sent", Detail = item.Task.Kind == DeviceAction.UpdateProgram
-                    ? "เครื่องกำลังดาวน์โหลดและติดตั้งอัปเดต" : "เครื่องรับคำสั่งแล้ว รอผล" };
+                work[item.Task.Id] = item.UpdateMode is not null
+                    ? item with { Status = "sent", Started = now, Deadline = now + UpdateTimeout, Detail = "เครื่องกำลังดาวน์โหลดและติดตั้งอัปเดต" }
+                    : item with { Status = "sent", Detail = "เครื่องรับคำสั่งแล้ว รอผล" };
             return new(Policy(device).Effective(), pending.Select(item => item.Task).ToArray(), Listening(device),
                 CurrentInventory(device) is null, Lease(device));
         }
@@ -389,8 +414,10 @@ sealed class Management(School school, Room room)
         lock (gate)
         {
             if (!work.TryGetValue(report.Id, out var item) || item.Device != device) return false;
+            if (item.UpdateMode is not null && item.Started is null) return false;
             if (item.Status is "sent" or "expired")
-                work[report.Id] = item with { Status = report.Success ? "done" : "failed", Detail = report.Message, File = null };
+                work[report.Id] = item with { Status = report.Success ? "done" : "failed", Detail = report.Message,
+                    File = null, Finished = item.UpdateMode is not null ? DateTimeOffset.UtcNow : null };
             return true;
         }
     }
@@ -412,7 +439,8 @@ sealed class Management(School school, Room room)
         {
             Sweep();
             var ordered = work.Values.OrderByDescending(item => item.Created).ToArray();
-            return ordered.Take(Math.Max(100, ordered.Length == 0 ? 0 : ordered.Count(item => item.Batch == ordered[0].Batch)))
+            var limit = Math.Max(100, ordered.Length == 0 ? 0 : ordered.Count(item => item.Batch == ordered[0].Batch));
+            return ordered.Where((item, index) => index < limit || item.UpdateMode is not null && item.Status is ("queued" or "sent"))
                 .Select(item => new ActionResult(item.Task.Id, item.Device, item.Task.Kind.ToString(),
                     item.Status, item.Detail, item.Created, item.Batch)).ToArray();
         }
@@ -421,12 +449,34 @@ sealed class Management(School school, Room room)
     private void Sweep()
     {
         var now = DateTimeOffset.UtcNow;
+        var interrupted = work.Values.Where(item => item.UpdateMode == LanUpdateMode.Sequential &&
+            item.Status == "sent" && item.Deadline <= now).Select(item => item.Batch).ToHashSet();
         foreach (var item in work.Values.ToArray())
         {
-            if (item.Created < now.AddMinutes(-10)) work.Remove(item.Task.Id);
+            if (item.UpdateMode is not null && item.Status is ("queued" or "sent"))
+            {
+                if (item.Status == "queued" && interrupted.Contains(item.Batch))
+                    work[item.Task.Id] = item with { Status = "failed", Finished = now,
+                        Detail = "หยุดชุดอัปเดต เพราะยังไม่ได้รับผลจากเครื่องก่อนหน้า" };
+                else if (item.Deadline <= now)
+                    work[item.Task.Id] = item with { Status = "expired", Finished = now, Detail = item.Status == "queued"
+                        ? "เครื่องไม่ได้รับคำสั่งอัปเดตทันเวลา" : "หมดเวลารอผลการอัปเดตจากเครื่อง" };
+            }
+            else if ((item.Finished ?? item.Created) < now.AddMinutes(-10)) work.Remove(item.Task.Id);
             else if (item.Deadline <= now && item.Status is "queued" or "sent")
                 work[item.Task.Id] = item with { Status = "expired", Detail = "หมดเวลารอผลจากเครื่อง", File = null };
         }
+        AdvanceUpdates(now);
+    }
+
+    private void AdvanceUpdates(DateTimeOffset now)
+    {
+        var waiting = work.Values.Where(item => item.UpdateMode is not null && item.Status is ("queued" or "sent")).ToArray();
+        if (waiting.MinBy(item => item.UpdateOrder) is not { } first) return;
+        var eligible = first.UpdateMode == LanUpdateMode.Sequential ? [first] : waiting.Where(item => item.Batch == first.Batch);
+        foreach (var item in eligible)
+            if (item.Status == "queued" && item.Deadline == DateTimeOffset.MaxValue)
+                work[item.Task.Id] = item with { Deadline = now + UpdateTimeout, Detail = "ถึงคิวแล้ว รอเครื่องรับคำสั่ง" };
     }
 
     public IResult ReadAudio(string credential, string device, long after)
@@ -468,16 +518,9 @@ sealed class Management(School school, Room room)
 
     private bool Listening(string device) => audioDevice == device && audioExpiry > DateTimeOffset.UtcNow;
 
-    public static bool CanWake(Device device) => VmwareFile(device) is not null || WakeAddress(device.WakeMac) is not null;
+    public static bool CanWake(Device device) => VmwareFile(device) is not null || WakeOnLan.NormalizeMac(device.WakeMac) is not null;
 
-    private static byte[]? WakeAddress(string? text)
-    {
-        if (!PhysicalAddress.TryParse(text, out var address)) return null;
-        var bytes = address.GetAddressBytes();
-        return bytes.Length == 6 && (bytes[0] & 1) == 0 && bytes.Any(value => value != 0) ? bytes : null;
-    }
-
-    private async Task<(bool Sent, string Detail)> PowerOn(Device device, CancellationToken stop)
+    private async Task<(bool Sent, string Detail)> PowerOn(Device device, string? address, CancellationToken stop)
     {
         if (device.VmwareVmx is not null)
         {
@@ -508,9 +551,9 @@ sealed class Management(School school, Room room)
             }
         }
 
-        var mac = WakeAddress(device.WakeMac);
+        var mac = WakeOnLan.NormalizeMac(device.WakeMac);
         if (mac is null) return (false, "ยังไม่ได้ตั้ง MAC สำหรับ Wake-on-LAN");
-        return await Wake(mac, stop) ? (true, "ส่ง Wake-on-LAN แล้ว รอเครื่องออนไลน์")
+        return await Wake(Convert.FromHexString(mac), address, stop) ? (true, "ส่ง Wake-on-LAN แล้ว รอเครื่องออนไลน์")
             : (false, "ส่ง Wake-on-LAN ไม่สำเร็จ");
     }
 
@@ -530,7 +573,7 @@ sealed class Management(School school, Room room)
         return Process.Start(info) ?? throw new InvalidOperationException("Cannot start VMware Workstation.");
     }
 
-    private async Task<bool> Wake(byte[] address, CancellationToken stop)
+    private async Task<bool> Wake(byte[] address, string? stationAddress, CancellationToken stop)
     {
         var packet = new byte[102];
         packet.AsSpan(0, 6).Fill(255);
@@ -539,22 +582,34 @@ sealed class Management(School school, Room room)
         {
             var target = IPAddress.Broadcast;
             var local = IPAddress.Any;
-            if (IPAddress.TryParse(new Uri(school.Origin).Host, out var configured) &&
-                configured.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(configured))
+            var adapters = NetworkInterface.GetAllNetworkInterfaces().Where(adapter => adapter.OperationalStatus == OperationalStatus.Up)
+                .SelectMany(adapter => adapter.GetIPProperties().UnicastAddresses)
+                .Where(entry => entry.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(entry.Address))
+                .ToArray();
+            IPAddress.TryParse(stationAddress, out var station);
+            IPAddress.TryParse(new Uri(school.Origin).Host, out var configured);
+            var entry = adapters.Where(item => station?.AddressFamily == AddressFamily.InterNetwork &&
+                    SameSubnet(item.Address, station, item.IPv4Mask))
+                .OrderByDescending(item => item.PrefixLength).FirstOrDefault() ??
+                adapters.FirstOrDefault(item => item.Address.Equals(configured));
+            if (entry is not null)
             {
-                var entry = NetworkInterface.GetAllNetworkInterfaces().SelectMany(adapter => adapter.GetIPProperties().UnicastAddresses)
-                    .FirstOrDefault(item => item.Address.Equals(configured));
-                if (entry is not null)
-                {
-                    local = configured;
-                    var mask = entry.IPv4Mask.GetAddressBytes();
-                    target = new IPAddress(local.GetAddressBytes().Select((value, index) => (byte)(value | ~mask[index])).ToArray());
-                }
+                local = entry.Address;
+                var mask = entry.IPv4Mask.GetAddressBytes();
+                target = new IPAddress(local.GetAddressBytes().Select((value, index) => (byte)(value | ~mask[index])).ToArray());
             }
             using var socket = new UdpClient(new IPEndPoint(local, 0)) { EnableBroadcast = true };
             await socket.SendAsync(packet, new IPEndPoint(target, 9), stop);
             return true;
         }
         catch (Exception error) when (error is SocketException or NetworkInformationException) { return false; }
+    }
+
+    private static bool SameSubnet(IPAddress local, IPAddress station, IPAddress subnet)
+    {
+        var peer = station.GetAddressBytes();
+        var mask = subnet.GetAddressBytes();
+        return local.GetAddressBytes().Select((value, index) => ((value ^ peer[index]) & mask[index]) == 0)
+            .All(matches => matches);
     }
 }

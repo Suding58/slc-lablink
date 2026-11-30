@@ -8,6 +8,7 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
     private sealed record Saved(RoomSeat[] Seats, HelpTicket[] Help, FileCollection[] Collections,
         RoomMapSettings? Map = null, long MapRevision = 0);
     private sealed record PendingPower(PowerOrder Order, Guid Pairing);
+    private readonly Dictionary<string, (Guid Pairing, DateTimeOffset Seen)> powerServices = new(StringComparer.Ordinal);
     private readonly object gate = new();
     private readonly string path = Path.ChangeExtension(school.Data, ".workflow.json");
     private readonly string files = Path.ChangeExtension(school.Data, ".submissions");
@@ -332,8 +333,10 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
                 {
                     if (previous is { Status: "scheduled" or "committed" })
                     { result.Add(previous); continue; }
-                    var status = !desk.Online ? "offline" : !desk.Workflow ? "unsupported" : "scheduled";
-                    var order = new PowerOrder(Guid.NewGuid(), id, action, due, request.Seconds, status);
+                    var service = powerServices.GetValueOrDefault(id);
+                    var serviceManaged = service.Pairing == desk.PairingId && Now - service.Seen < TimeSpan.FromSeconds(15);
+                    var status = serviceManaged ? "scheduled" : !desk.Online ? "offline" : !desk.Workflow ? "unsupported" : "scheduled";
+                    var order = new PowerOrder(Guid.NewGuid(), id, action, due, request.Seconds, status, ServiceManaged: serviceManaged);
                     power[id] = new(order, desk.PairingId!.Value);
                     result.Add(order);
                 }
@@ -355,13 +358,26 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
             View(entry) is { Status: "scheduled" } order ? order : null;
     }
 
-    public IResult ClaimPower(string device, Guid id)
+    public PowerServiceDispatch PollPowerService(string device)
+    {
+        var pairing = pairings.PairingId(device);
+        if (pairing is null) return new(null);
+        lock (gate)
+        {
+            powerServices[device] = (pairing.Value, Now);
+            return new(power.TryGetValue(device, out var entry) && entry.Pairing == pairing &&
+                View(entry) is { Status: "scheduled", ServiceManaged: true } order ? order : null);
+        }
+    }
+
+    public IResult ClaimPower(string device, Guid id, bool serviceManaged = false)
     {
         var pairing = pairings.PairingId(device);
         lock (gate)
         {
             if (!power.TryGetValue(device, out var entry) || entry.Pairing != pairing || entry.Order.Id != id ||
-                View(entry) is not { Status: "scheduled", SecondsLeft: 0 } due) return Results.Conflict();
+                View(entry) is not { Status: "scheduled", SecondsLeft: 0 } due || due.ServiceManaged != serviceManaged)
+                return Results.Conflict();
             power[device] = entry with { Order = due with { Status = "committed" } };
             return Results.Ok(due.Action);
         }

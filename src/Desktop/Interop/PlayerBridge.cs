@@ -11,7 +11,7 @@ namespace Classroom.Desktop;
 internal sealed record Feed(string Id, string Label, string Path, string Token, bool Focus = false,
     bool Control = false, bool ExtendedInput = false, bool NativeCapture = false, bool Offline = false, string? Address = null,
     string? IdentityLabel = null, string? LastSeenLabel = null, string? CaptureError = null, bool SeparateCursor = false,
-    bool Paused = false, bool ImagesHidden = false, string? SnapshotKey = null);
+    bool Paused = false, bool ImagesHidden = false, string? SnapshotKey = null, bool DesktopUnavailable = false);
 internal sealed record PlayerMessage(string Kind, string? Id, InputAction? Input, string? State,
     int Width = 0, int Height = 0, string? Transport = null, int? Fps = null, int? RoundTripMs = null);
 

@@ -22,6 +22,7 @@ internal sealed class StudentWindow : Form
         .First(codec => codec.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
     private AgentConfig config;
     private readonly ClassroomApi api;
+    private readonly string? detectedWakeMac;
     private readonly PowerCountdown powerCountdown = new();
     private readonly ScreenPublisher publisher;
     private readonly Outbox outbox;
@@ -97,12 +98,15 @@ internal sealed class StudentWindow : Form
         this.probingStartup = probingStartup;
         ShowInTaskbar = false;
         api = new ClassroomApi(config.Origin, config.CertificateSha256) { Token = $"{config.DeviceId}.{config.DeviceKey}" };
+        detectedWakeMac = WakeOnLan.DetectEthernetMac(api.Origin);
         screenNotices = new ScreenNoticeDisplay(api);
         publisher = new ScreenPublisher(config.Ffmpeg, config.CertificateSha256, config.GdiCapture);
         var storage = config.Data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ClassroomMvp", config.DeviceId!);
         outbox = new Outbox(storage);
-        tools = new StationTools(api, storage, NotifyFromTeacher, ReviewPolicies, SetAudioNotice, GrantGuest, SignOutFromTeacher);
+        tools = new StationTools(api, storage, NotifyFromTeacher, ReviewPolicies, SetAudioNotice, GrantGuest, SignOutFromTeacher,
+            () => !desktopLocked && !Waiting && !classroomLocks.Applied.HasFlag(StationLocks.Screen) &&
+                wantedMedia is not { Broadcast: true, BroadcastFullScreen: true });
         videoCache = Path.Combine(storage, "webview");
         hub = new HubConnectionBuilder()
             .WithUrl(new Uri(api.Origin, "station-hub"), options =>
@@ -129,7 +133,7 @@ internal sealed class StudentWindow : Form
             .Build();
         hub.On<InputAction>("input", input => OnUi(() =>
         {
-            if (control && !desktopLocked && classroomLocks.Applied == StationLocks.None &&
+            if (control && !desktopLocked && InteractiveDesktop.IsAvailable() && classroomLocks.Applied == StationLocks.None &&
                 (publisher.Video || wantedMedia?.FallbackCapture == true &&
                     DateTimeOffset.UtcNow - lastFallbackSent < TimeSpan.FromSeconds(3)) &&
                 monitoringActive && tray?.Visible == true &&
@@ -467,6 +471,8 @@ internal sealed class StudentWindow : Form
         var started = Stopwatch.GetTimestamp();
         try
         {
+            var desktopAvailable = !desktopLocked && InteractiveDesktop.IsAvailable();
+            if (!desktopAvailable && publisher.Mode != "off") publisher.Stop();
             var state = await api.Post<StationState>("api/station/pulse",
                 new StudentPulse(session?.Id, publisher.Video, publisher.Error, ExtendedViewer: true, PresentationModes: true,
                     LockControls: true, AppliedLocks: classroomLocks.Applied, Management: true, WebManagement: tools.NativeWebPrepared,
@@ -481,19 +487,20 @@ internal sealed class StudentWindow : Form
                         ProductIdentity.DisplayVersion(typeof(StudentWindow).Assembly),
                         typeof(StudentWindow).Assembly.GetName().Version!.ToString(3),
                         StationTools.CanUpdate && api.Origin.Scheme == "https" &&
-                            config.CertificateSha256 is { } pin && TlsPin.Valid(pin))),
+                            config.CertificateSha256 is { } pin && TlsPin.Valid(pin)), DetectedWakeMac: detectedWakeMac,
+                    DesktopUnavailable: !desktopAvailable, DesktopActions: true),
                 lifetime.Token);
             if (ending) return;
             responseMilliseconds = (int)Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             reportedRoom = LanDiscovery.PairingRoomName(state.RoomName) ?? reportedRoom;
             administratorStationName = state.AdministratorStationName;
             lastServerPulse = DateTimeOffset.UtcNow;
-            control = state.Control && !desktopLocked;
+            control = state.Control && desktopAvailable;
             connection = "เชื่อมต่อเครื่องผู้ดูแล";
             connectionTone = StatusTone.Ready;
             UpdateStatus();
             wantedMedia = state;
-            if (state.FallbackCapture && state.Capture != "off")
+            if (desktopAvailable && state.FallbackCapture && state.Capture != "off")
             {
                 fallbackTimer.Interval = state.Capture == "preview" ? PreviewFallbackInterval : FocusFallbackInterval;
                 if (!fallbackTimer.Enabled)
@@ -560,7 +567,8 @@ internal sealed class StudentWindow : Form
 
     private async Task SendFallbackFrame()
     {
-        if (ending || desktopLocked || wantedMedia is not { FallbackCapture: true, Capture: not "off" } state ||
+        if (ending || desktopLocked || !InteractiveDesktop.IsAvailable() ||
+            wantedMedia is not { FallbackCapture: true, Capture: not "off" } state ||
             DateTimeOffset.UtcNow - lastServerPulse > TimeSpan.FromSeconds(4))
         {
             fallbackTimer.Stop();
@@ -572,7 +580,7 @@ internal sealed class StudentWindow : Form
         {
             var width = state.Capture == "preview" ? 640 : 1280;
             var frame = await Task.Run(() => CaptureFallbackFrame(width), lifetime.Token);
-            if (!ending && !desktopLocked && wantedMedia is { FallbackCapture: true } current &&
+            if (!ending && !desktopLocked && InteractiveDesktop.IsAvailable() && wantedMedia is { FallbackCapture: true } current &&
                 current.Capture == state.Capture && frame is not null)
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -638,7 +646,7 @@ internal sealed class StudentWindow : Form
 
     private async Task ApplyMedia(StationState state)
     {
-        if (desktopLocked || state.Capture == "off")
+        if (desktopLocked || !InteractiveDesktop.IsAvailable() || state.Capture == "off")
         {
             if (publisher.Mode != "off") publisher.Stop();
             UpdateMonitoringNotice(null);
@@ -662,7 +670,8 @@ internal sealed class StudentWindow : Form
                 {
                     var ticket = await api.Post<MediaTicket>("api/media/ticket",
                         new MediaRequest($"desk-{config.DeviceId}", "publish"), lifetime.Token);
-                    if (!ending && !desktopLocked && wantedMedia is { } latest && latest.Capture == state.Capture)
+                    if (!ending && !desktopLocked && InteractiveDesktop.IsAvailable() &&
+                        wantedMedia is { } latest && latest.Capture == state.Capture)
                         publisher.Start(api.Origin, ticket, latest.Capture, separateCursor: latest.SeparateCursor);
                 }
                 catch (Exception error) when (error is HttpRequestException or OperationCanceledException or

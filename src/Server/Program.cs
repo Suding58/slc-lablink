@@ -253,6 +253,13 @@ teacher.MapPost("/tools/action", async (ActionRequest request, Management tools,
     return result;
 });
 teacher.MapPost("/tools/policy", (PolicyRequest request, Management tools) => tools.SetPolicy(request));
+teacher.MapPost("/tools/wake-mac/{device}", (string device, SetStationWakeMac input) =>
+{
+    if (input.Mac?.Length > 32) return Results.BadRequest();
+    var mac = WakeOnLan.NormalizeMac(input.Mac);
+    if (mac is null && !string.IsNullOrWhiteSpace(input.Mac)) return Results.BadRequest();
+    return pairings.SetWakeMac(device, input.PairingId, mac) ? Results.NoContent() : Results.Conflict();
+});
 teacher.MapGet("/tools/policy", (Management tools) => tools.SavedPolicies());
 teacher.MapGet("/tools/policy/{device}", (string device, Management tools) => tools.Policy(device));
 teacher.MapPost("/tools/files", (HttpContext context, Management tools) => tools.Upload(context));
@@ -333,6 +340,10 @@ station.MapPost("/workflow/collections/{id:guid}", (Guid id, HttpContext context
     workflow.Submit(context, Identity(context.User), id));
 station.MapPost("/workflow/power/{id:guid}/claim", (Guid id, ClaimsPrincipal principal, RoomWorkflow workflow) =>
     workflow.ClaimPower(Identity(principal), id));
+station.MapGet("/workflow/power/service", (ClaimsPrincipal principal, RoomWorkflow workflow) =>
+    workflow.PollPowerService(Identity(principal)));
+station.MapPost("/workflow/power/service/{id:guid}/claim", (Guid id, ClaimsPrincipal principal, RoomWorkflow workflow) =>
+    workflow.ClaimPower(Identity(principal), id, serviceManaged: true));
 station.MapPost("/workflow/power/report", (PowerReceipt receipt, ClaimsPrincipal principal, RoomWorkflow workflow) =>
     workflow.ReportPower(Identity(principal), receipt));
 station.MapPost("/fallback-image", (HttpContext context, Room room, CancellationToken stop) =>
@@ -370,7 +381,8 @@ station.MapPost("/pulse", (StudentPulse pulse, HttpContext context, Room room, A
         pulse.WebRevision is not null && !BrowserRules.ValidRevision(pulse.WebRevision) ||
         pulse.AppPolicyRevision is not null && !BrowserRules.ValidRevision(pulse.AppPolicyRevision) ||
         (pulse.AppliedLocks & ~StationLocks.All) != 0 || !Enum.IsDefined(pulse.Entry) ||
-        pulse.OutputVolume is < 0 or > 100 || pulse.Version is { } build && !build.IsValid()) return Results.BadRequest();
+        pulse.OutputVolume is < 0 or > 100 || pulse.Version is { } build && !build.IsValid() ||
+        pulse.DetectedWakeMac is { } mac && WakeOnLan.NormalizeMac(mac) is null) return Results.BadRequest();
     var id = Identity(context.User);
     var state = room.Pulse(id, pulse, store.Student(id, pulse.SessionId), context.Connection.RemoteIpAddress);
     return Results.Ok(state with { Notice = pulse.ScreenNotices ? notices.Next(id, Credential(context.User)) : null, RoomName = roomName, Power = pulse.Workflow ? workflow.Pending(id) : null });

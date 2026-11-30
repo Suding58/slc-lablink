@@ -203,6 +203,11 @@ public partial class ManagementWindow : UserControl, IDisposable
             ? "ล้างการเลือก" : "เลือกเครื่องพร้อมใช้ทั้งหมด";
         AutomationProperties.SetName(SelectAllTargets, SelectAllLabel.Text);
         RenameStation.IsEnabled = selected is [{ PairingId: not null }];
+        EditWakeMac.IsEnabled = selected is [{ PairingId: not null }];
+        WakeMacStatus.Text = selected is [var desk]
+            ? desk.WakeMac is { } mac ? $"Wake-on-LAN · {DisplayMac(mac)}" :
+                desk.WakeSupported ? "พร้อมเปิดผ่าน VMware" : "ยังไม่ได้ตั้ง MAC สำหรับ Wake-on-LAN"
+            : count > 1 ? $"พร้อมส่งคำสั่งเปิด {selected.Count(desk => desk.WakeSupported)}/{count} เครื่อง" : "";
         DeviceActions.IsEnabled = FileActions.IsEnabled = count > 0;
         UpdateAccessTargets(selected);
     }
@@ -212,7 +217,12 @@ public partial class ManagementWindow : UserControl, IDisposable
         if (sender is not Button { Tag: string tag } || !Enum.TryParse<DeviceAction>(tag, out var kind)) return;
         var targets = Selected();
         if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
-        if (kind == DeviceAction.Wake) { await Send(kind, targets, null, null); return; }
+        if (kind == DeviceAction.Wake)
+        {
+            if (targets is [{ WakeSupported: false } missing]) await ConfigureWakeMac(missing);
+            else await Send(kind, targets, null, null);
+            return;
+        }
         int[] times = [30, 60, 120, 300];
         var delay = times[Math.Max(0, PowerDelay.SelectedIndex)];
         if (!await Confirm($"เริ่มนับถอยหลัง {delay} วินาทีเพื่อ{Caption(tag)} {targets.Length} เครื่องหรือไม่", Caption(tag))) return;
@@ -226,22 +236,104 @@ public partial class ManagementWindow : UserControl, IDisposable
         await SendPower(targets, null, 0);
     }
 
+    private async void OnWakeMac(object sender, RoutedEventArgs e)
+    {
+        if (Selected() is [var desk]) await ConfigureWakeMac(desk);
+    }
+
+    private static string DisplayMac(string mac) => string.Join(":", Convert.FromHexString(mac).Select(value => value.ToString("X2")));
+
+    private async Task ConfigureWakeMac(Desk desk)
+    {
+        if (desk.PairingId is not { } pairing) return;
+        var theme = new DesktopTheme { Dark = OwnerWindow.RequestedThemeVariant == Avalonia.Styling.ThemeVariant.Dark };
+        var input = theme.Input("MAC ของอะแดปเตอร์ LAN", "เช่น 00:11:22:33:44:55");
+        input.MaxLength = 32;
+        input.Text = desk.WakeMac is { } configured ? DisplayMac(configured) : "";
+        var detected = theme.Action("ใช้ MAC ที่เครื่องรายงาน", "devices");
+        detected.IsVisible = desk.DetectedWakeMac is not null;
+        detected.Click += (_, _) => { if (desk.DetectedWakeMac is { } mac) input.Text = DisplayMac(mac); };
+        var feedback = theme.Text("", 14, theme.Warn);
+        var cancel = theme.Action("ยกเลิก", "close-circle");
+        var save = theme.Action("บันทึก", "check-circle", true);
+        save.IsDefault = true;
+        var dialog = new Window
+        {
+            Title = $"Wake-on-LAN · {desk.Name}", Width = 470, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = DesktopTheme.Box(theme.Surface, DesktopTheme.Column(12,
+                theme.Text($"Wake-on-LAN · {desk.Name}", 22, bold: true),
+                theme.Text("ใช้ MAC ของพอร์ต Ethernet ที่ต่อกับห้องคอม เว้นว่างเพื่อล้างค่าที่ตั้งไว้ในโปรแกรม", 14),
+                input, detected, feedback, DesktopTheme.Row(8, cancel, save)), padding: new Thickness(20))
+        };
+        theme.Apply(dialog);
+        cancel.Click += (_, _) => dialog.Close(false);
+        save.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(input.Text) && WakeOnLan.NormalizeMac(input.Text) is null)
+            { feedback.Text = "กรอก MAC แบบ 6 คู่ เช่น 00:11:22:33:44:55"; return; }
+            dialog.Close(true);
+        };
+        if (!await dialog.ShowDialog<bool>(OwnerWindow) || !active) return;
+        try
+        {
+            await api.Post($"api/teacher/tools/wake-mac/{desk.Id}", new SetStationWakeMac(pairing, WakeOnLan.NormalizeMac(input.Text)), lifetime.Token);
+            UpdateDesks(await api.Get<Desk[]>("api/teacher/desks", lifetime.Token));
+            Feedback.Text = $"บันทึกค่า Wake-on-LAN ของ {desk.Name} แล้ว";
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
+        { if (active) Feedback.Text = "บันทึก MAC ไม่สำเร็จ ตรวจการเชื่อมต่อและการจับคู่ของเครื่อง"; }
+    }
+
     private async void OnCloseOpenApps(object sender, RoutedEventArgs e)
     {
         var targets = Selected();
         if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
-        if (!await Confirm($"ส่งคำขอปิดโปรแกรมที่เปิดอยู่บน {targets.Length} เครื่องหรือไม่ โปรแกรมที่มีงานค้างอาจขอให้ผู้ใช้บันทึกก่อน",
-                "ปิดโปรแกรมที่เปิดอยู่")) return;
-        if (active) await Send(DeviceAction.CloseOpenApps, targets, null, null);
+        var force = sender is Button { Tag: "Force" };
+        var message = force
+            ? $"บังคับปิดโปรแกรมที่ยังเปิดอยู่บน {targets.Length} เครื่องหรือไม่ งานที่ยังไม่ได้บันทึกอาจหาย"
+            : $"ส่งคำขอปิดโปรแกรมที่เปิดอยู่บน {targets.Length} เครื่องหรือไม่ โปรแกรมที่มีงานค้างอาจขอให้บันทึกก่อน";
+        if (!await Confirm(message, force ? "บังคับปิดโปรแกรม" : "ปิดโปรแกรมที่เปิดอยู่")) return;
+        if (active) await Send(force ? DeviceAction.ForceCloseOpenApps : DeviceAction.CloseOpenApps, targets, null, null);
+    }
+
+    private async void OnShowDesktop(object sender, RoutedEventArgs e)
+    {
+        var targets = Selected();
+        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
+        await Send(DeviceAction.ShowDesktop, targets, null, null);
     }
 
     private async void OnUpdateProgram(object sender, RoutedEventArgs e)
     {
-        var targets = Selected();
+        var targets = Selected().OrderBy(desk => desk.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(desk => desk.Id).ToArray();
         if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องที่จะอัปเดตก่อน"; return; }
-        if (!await Confirm($"อัปเดต SLC LabLink บน {targets.Length} เครื่องผ่าน LAN โปรแกรมบนเครื่องที่เลือกจะเริ่มใหม่หลังติดตั้ง",
-                "อัปเดตโปรแกรมผ่าน LAN")) return;
-        if (active) await Send(DeviceAction.UpdateProgram, targets, null, null);
+
+        const string title = "อัปเดตโปรแกรมผ่าน LAN";
+        var theme = new DesktopTheme { Dark = OwnerWindow.RequestedThemeVariant == Avalonia.Styling.ThemeVariant.Dark };
+        var sequential = new RadioButton { Content = "ทีละเครื่อง", GroupName = "UpdateMode", IsChecked = true };
+        var parallel = new RadioButton { Content = "พร้อมกัน", GroupName = "UpdateMode" };
+        var confirm = theme.Action("เริ่มอัปเดต", "check-circle", true);
+        var cancel = theme.Action("ยกเลิก", "close-circle");
+        var buttons = DesktopTheme.Row(8, cancel, confirm);
+        buttons.HorizontalAlignment = HorizontalAlignment.Right;
+        var dialog = new Window
+        {
+            Title = title, Width = 490, SizeToContent = SizeToContent.Height, CanResize = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = DesktopTheme.Box(theme.Surface, DesktopTheme.Column(12,
+                theme.Text(title, 22, bold: true),
+                theme.Text($"เลือก {targets.Length} เครื่อง โปรแกรมบนเครื่องผู้ใช้จะเปิดใหม่หลังติดตั้ง"),
+                DesktopTheme.Column(3, sequential, theme.Text("รอผลของเครื่องก่อนหน้า แล้วส่งคิวตามลำดับรายชื่อ", 13, theme.Muted)),
+                DesktopTheme.Column(3, parallel, theme.Text("ให้เครื่องในชุดนี้ดาวน์โหลดและติดตั้งในเวลาเดียวกัน", 13, theme.Muted)),
+                buttons), padding: new Thickness(20))
+        };
+        theme.Apply(dialog);
+        cancel.Click += (_, _) => dialog.Close(false);
+        confirm.Click += (_, _) => dialog.Close(true);
+        if (!await dialog.ShowDialog<bool>(OwnerWindow) || !active) return;
+        var mode = parallel.IsChecked == true ? LanUpdateMode.Parallel : LanUpdateMode.Sequential;
+        await Send(DeviceAction.UpdateProgram, targets, null, null, mode);
     }
 
     private async Task SendPower(Desk[] targets, DeviceAction? action, int seconds)
@@ -272,9 +364,9 @@ public partial class ManagementWindow : UserControl, IDisposable
 
     private void RenderPower(PowerOrder[] orders)
     {
-        var ids = Selected().Select(desk => desk.Id).ToHashSet(StringComparer.Ordinal);
+        var selected = Selected().ToDictionary(desk => desk.Id, desk => desk.Name, StringComparer.Ordinal);
         PowerCountdownStatus.Text = string.Join(Environment.NewLine, orders
-            .Where(item => ids.Contains(item.Device)).Select(item => $"{item.Device.ToUpperInvariant()} · " + (item.Status switch
+            .Where(item => selected.ContainsKey(item.Device)).Select(item => $"{selected[item.Device]} · " + (item.Status switch
             {
                 "scheduled" => $"{Caption(item.Action.ToString())}ใน {item.SecondsLeft} วินาที",
                 "cancelled" => "ยกเลิกแล้ว",
@@ -286,7 +378,7 @@ public partial class ManagementWindow : UserControl, IDisposable
                 "unconfirmed" => "ยังไม่ได้รับผลยืนยันจาก Windows",
                 "failed" => item.WindowsError switch
                 {
-                    5 or 1300 or 1314 => $"บัญชี Windows ของเครื่องผู้ใช้ไม่มีสิทธิ์ปิดหรือรีสตาร์ตเครื่อง (รหัส {item.WindowsError})",
+                    5 or 1300 or 1314 => $"Windows ไม่ให้สิทธิ์ปิดหรือรีสตาร์ต (รหัส {item.WindowsError}) · ซ่อมแซมตัวติดตั้งผู้ใช้ด้วยสิทธิ์ผู้ดูแล",
                     1115 or 1190 => $"Windows กำลังปิดหรือรีสตาร์ตเครื่องอยู่แล้ว (รหัส {item.WindowsError})",
                     int code => $"Windows ปฏิเสธคำสั่ง (รหัส {code})",
                     _ => "เครื่องผู้ใช้รายงานว่าสั่งปิดหรือรีสตาร์ตไม่สำเร็จ"
@@ -329,12 +421,13 @@ public partial class ManagementWindow : UserControl, IDisposable
     }));
 
 
-    private async Task Send(DeviceAction kind, Desk[] targets, string? text, int? value)
+    private async Task Send(DeviceAction kind, Desk[] targets, string? text, int? value, LanUpdateMode? updateMode = null)
     {
         if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
         await Request(() => api.Post("api/teacher/tools/action",
-            new ActionRequest(targets.Select(desk => desk.Id).ToArray(), kind, text, value), lifetime.Token),
-            "ส่งคำสั่งแล้ว ดูผลรายเครื่องในตาราง");
+            new ActionRequest(targets.Select(desk => desk.Id).ToArray(), kind, text, value, UpdateMode: updateMode), lifetime.Token),
+            updateMode == LanUpdateMode.Sequential ? "เพิ่มคิวอัปเดตทีละเครื่องแล้ว ดูผลรายเครื่องในตาราง" :
+                "ส่งคำสั่งแล้ว ดูผลรายเครื่องในตาราง");
     }
 
     private async void OnSendFile(object sender, RoutedEventArgs e)
@@ -514,7 +607,8 @@ public partial class ManagementWindow : UserControl, IDisposable
         Results.ItemsSource = shown.Select(item => new ResultRow(item.Time.ToLocalTime().ToString("HH:mm:ss"),
             desks.GetValueOrDefault(item.Device)?.Name ?? item.Device.ToUpperInvariant(), Caption(item.Action), Status(item) switch
             {
-                "queued" => "รอเครื่องรับ", "sent" when item.Action == "UpdateProgram" => "กำลังอัปเดต", "sent" => "รอผลจากเครื่อง",
+                "queued" when item.Action == "UpdateProgram" => "รอคิวอัปเดต", "queued" => "รอเครื่องรับ",
+                "sent" when item.Action == "UpdateProgram" => "กำลังอัปเดต", "sent" => "รอผลจากเครื่อง",
                 "done" when item.Action == "ReceiveFile" => "รับไฟล์แล้ว",
                 "done" when item.Action == "SetWallpaper" => "ตั้งพื้นหลังแล้ว",
                 "done" when item.Action is "Shutdown" or "Restart" or "OpenWeb" or "OpenApp" => "ส่งให้ Windows แล้ว",
@@ -531,7 +625,8 @@ public partial class ManagementWindow : UserControl, IDisposable
         "Restart" => "เริ่มเครื่องใหม่", "Wake" => "เปิดเครื่อง", "SetVolume" or "AdjustVolume" => "ปรับระดับเสียง",
         "SetMute" => "เปิดหรือปิดเสียง", "ReceiveFile" => "ส่งไฟล์", "AllowGuest" => "อนุญาตเข้าใช้งาน",
         "SetWallpaper" => "ตั้งพื้นหลัง Desktop", "SignOut" => "ออกจากระบบ",
-        "CloseOpenApps" => "ปิดโปรแกรมที่เปิดอยู่", "UpdateProgram" => "อัปเดตโปรแกรม", _ => kind
+        "CloseOpenApps" => "ปิดโปรแกรมที่เปิดอยู่", "UpdateProgram" => "อัปเดตโปรแกรม",
+        "ForceCloseOpenApps" => "บังคับปิดโปรแกรม", "ShowDesktop" => "แสดงเดสก์ท็อป", _ => kind
     };
 
         private void OnListen(object sender, RoutedEventArgs e)

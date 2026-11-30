@@ -148,9 +148,11 @@ public sealed record FirewallReport(bool Applied, bool Failed);
 public enum DeviceAction
 {
     OpenWeb, OpenApp, Shutdown, Restart, Wake, SetVolume, AdjustVolume, SetMute, ReceiveFile, AllowGuest, SetWallpaper, SignOut,
-    CloseOpenApps, UpdateProgram
+    CloseOpenApps, UpdateProgram, ForceCloseOpenApps, ShowDesktop
 }
-public sealed record ActionRequest(string[] Devices, DeviceAction Kind, string? Text = null, int? Value = null);
+public enum LanUpdateMode { Sequential, Parallel }
+public sealed record ActionRequest(string[] Devices, DeviceAction Kind, string? Text = null, int? Value = null,
+    LanUpdateMode? UpdateMode = null);
 public sealed record PolicyRequest(string[] Devices, AccessSettings? Settings = null, bool WebOnly = false,
     bool AppsOnly = false, bool? Enabled = null, int? DurationSeconds = null);
 public enum DeliveryRoot { Inbox, Desktop, Documents, Downloads }
