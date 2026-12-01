@@ -1,3 +1,5 @@
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Text.Json;
 using Classroom.Client;
 
@@ -8,7 +10,8 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
     private sealed record Saved(RoomSeat[] Seats, HelpTicket[] Help, FileCollection[] Collections,
         RoomMapSettings? Map = null, long MapRevision = 0);
     private sealed record PendingPower(PowerOrder Order, Guid Pairing);
-    private readonly Dictionary<string, (Guid Pairing, DateTimeOffset Seen)> powerServices = new(StringComparer.Ordinal);
+    private sealed record PowerServiceObservation(Guid Pairing, DateTimeOffset Seen, IPAddress? Address);
+    private readonly Dictionary<string, PowerServiceObservation> powerServices = new(StringComparer.Ordinal);
     private readonly object gate = new();
     private readonly string path = Path.ChangeExtension(school.Data, ".workflow.json");
     private readonly string files = Path.ChangeExtension(school.Data, ".submissions");
@@ -314,12 +317,52 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
             .Select(View).OrderBy(item => item.Device, StringComparer.Ordinal).ToArray();
     }
 
+    private PowerServiceObservation? ActivePowerService(Desk desk) =>
+        powerServices.TryGetValue(desk.Id, out var service) && service.Pairing == desk.PairingId &&
+        Now - service.Seen < TimeSpan.FromSeconds(15) ? service : null;
+
+    private static IPAddress Normalize(IPAddress address) =>
+        address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+
+    private static HashSet<IPAddress>? LocalAddresses(IPAddress? incoming = null)
+    {
+        try
+        {
+            var result = NetworkInterface.GetAllNetworkInterfaces().SelectMany(adapter => adapter.GetIPProperties().UnicastAddresses)
+                .Select(item => Normalize(item.Address)).ToHashSet();
+            if (incoming is not null) result.Add(Normalize(incoming));
+            return result;
+        }
+        catch (NetworkInformationException) { return null; }
+    }
+
+    private IEnumerable<IPAddress> PowerAddresses(Desk desk)
+    {
+        if (desk.Online && IPAddress.TryParse(desk.Address, out var station)) yield return Normalize(station);
+        if (ActivePowerService(desk)?.Address is { } service) yield return service;
+    }
+
+    private PowerBlockReason PowerBlock(Desk desk, IEnumerable<Desk> roomDesks, HashSet<IPAddress>? local, IPAddress? claimant = null)
+    {
+        var addresses = PowerAddresses(desk).ToHashSet();
+        if (claimant is not null) addresses.Add(Normalize(claimant));
+        if (desk.PowerBlock == PowerBlockReason.SharedHost ||
+            addresses.Any(address => IPAddress.IsLoopback(address) || local?.Contains(address) == true) ||
+            roomDesks.Any(other => other.Id != desk.Id && PowerAddresses(other).Any(addresses.Contains)))
+            return PowerBlockReason.SharedHost;
+        return local is null || addresses.Count == 0 ? PowerBlockReason.UnverifiedHost : desk.PowerBlock;
+    }
+
+    private static string BlockStatus(PowerBlockReason reason) =>
+        reason == PowerBlockReason.SharedHost ? "shared-host" : "unverified-host";
+
     public IResult SetPower(PowerOrderRequest request)
     {
         var paired = Paired();
         if (!ValidTargets(request.Devices, paired) || (request.Action is not null &&
             (request.Action is not (DeviceAction.Shutdown or DeviceAction.Restart) || request.Seconds is < 10 or > 600)))
             return Results.BadRequest();
+        var local = request.Action is null ? null : LocalAddresses();
         lock (gate)
         {
             var result = new List<PowerOrder>();
@@ -333,9 +376,11 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
                 {
                     if (previous is { Status: "scheduled" or "committed" })
                     { result.Add(previous); continue; }
-                    var service = powerServices.GetValueOrDefault(id);
-                    var serviceManaged = service.Pairing == desk.PairingId && Now - service.Seen < TimeSpan.FromSeconds(15);
-                    var status = serviceManaged ? "scheduled" : !desk.Online ? "offline" : !desk.Workflow ? "unsupported" : "scheduled";
+                    var serviceManaged = ActivePowerService(desk) is not null;
+                    var block = PowerBlock(desk, paired.Values, local);
+                    var status = !serviceManaged && !desk.Online ? "offline" :
+                        block != PowerBlockReason.None ? BlockStatus(block) :
+                        !serviceManaged && !desk.Workflow ? "unsupported" : "scheduled";
                     var order = new PowerOrder(Guid.NewGuid(), id, action, due, request.Seconds, status, ServiceManaged: serviceManaged);
                     power[id] = new(order, desk.PairingId!.Value);
                     result.Add(order);
@@ -358,26 +403,34 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
             View(entry) is { Status: "scheduled" } order ? order : null;
     }
 
-    public PowerServiceDispatch PollPowerService(string device)
+    public PowerServiceDispatch PollPowerService(string device, IPAddress? address)
     {
         var pairing = pairings.PairingId(device);
         if (pairing is null) return new(null);
         lock (gate)
         {
-            powerServices[device] = (pairing.Value, Now);
+            powerServices[device] = new(pairing.Value, Now, address is null ? null : Normalize(address));
             return new(power.TryGetValue(device, out var entry) && entry.Pairing == pairing &&
                 View(entry) is { Status: "scheduled", ServiceManaged: true } order ? order : null);
         }
     }
 
-    public IResult ClaimPower(string device, Guid id, bool serviceManaged = false)
+    public IResult ClaimPower(string device, Guid id, IPAddress? address, IPAddress? localAddress, bool serviceManaged = false)
     {
-        var pairing = pairings.PairingId(device);
+        var paired = Paired();
+        if (!paired.TryGetValue(device, out var desk)) return Results.Conflict();
+        var local = LocalAddresses(localAddress);
         lock (gate)
         {
-            if (!power.TryGetValue(device, out var entry) || entry.Pairing != pairing || entry.Order.Id != id ||
+            if (!power.TryGetValue(device, out var entry) || entry.Pairing != desk.PairingId || entry.Order.Id != id ||
                 View(entry) is not { Status: "scheduled", SecondsLeft: 0 } due || due.ServiceManaged != serviceManaged)
                 return Results.Conflict();
+            var block = address is null ? PowerBlockReason.UnverifiedHost : PowerBlock(desk, paired.Values, local, address);
+            if (block != PowerBlockReason.None)
+            {
+                power[device] = entry with { Order = due with { Status = BlockStatus(block) } };
+                return Results.Conflict();
+            }
             power[device] = entry with { Order = due with { Status = "committed" } };
             return Results.Ok(due.Action);
         }
@@ -385,7 +438,9 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
 
     public IResult ReportPower(string device, PowerReceipt receipt)
     {
-        if (receipt.WindowsError is <= 0 || receipt.Success && receipt.WindowsError is not null)
+        if (!Enum.IsDefined(receipt.BlockReason) || receipt.WindowsError is <= 0 ||
+            receipt.WindowsError is not null && (receipt.Success || receipt.BlockReason != PowerBlockReason.None) ||
+            receipt.Success && receipt.BlockReason != PowerBlockReason.None)
             return Results.BadRequest();
         var pairing = pairings.PairingId(device);
         lock (gate)
@@ -396,7 +451,8 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
             {
                 Order = entry.Order with
                 {
-                    Status = receipt.Success ? "submitted" : "failed",
+                    Status = receipt.BlockReason != PowerBlockReason.None ? BlockStatus(receipt.BlockReason) :
+                        receipt.Success ? "submitted" : "failed",
                     WindowsError = receipt.WindowsError
                 }
             };

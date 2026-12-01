@@ -215,10 +215,21 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
                     online && Active && plan.Focus == d.Id ? station!.Pulse.OutputVolume : null, online && station!.Pulse.Workflow,
                     LockExpires: TimedLock(d.Id, now)?.Expires, CloseOpenAppsTools: online && station!.Pulse.CloseOpenAppsTools,
                     Version: version, WakeMac: wakeMac, DetectedWakeMac: WakeOnLan.NormalizeMac(station?.Pulse.DetectedWakeMac),
-                    DesktopUnavailable: desktopUnavailable, DesktopActions: online && station!.Pulse.DesktopActions);
+                    DesktopUnavailable: desktopUnavailable, DesktopActions: online && station!.Pulse.DesktopActions,
+                    PowerBlock: station?.Pulse.PowerBlock ?? PowerBlockReason.None,
+                    WindowsSessionTools: online && SessionInstance(station!.Pulse) is not null);
             }).ToArray();
         }
     }
+
+    public Guid? WindowsSessionInstance(string device)
+    {
+        lock (gate) return stations.TryGetValue(device, out var station) && station.Seen > DateTimeOffset.UtcNow - StationGrace
+            ? SessionInstance(station.Pulse) : null;
+    }
+
+    private static Guid? SessionInstance(StudentPulse pulse) =>
+        pulse.Management && !pulse.DesktopUnavailable ? pulse.WindowsSessionInstance : null;
 
     public bool CanControl(string credential, string device)
     {

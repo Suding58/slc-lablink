@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Security.Principal;
 using Classroom.Client;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
@@ -7,7 +9,8 @@ using NAudio.Wave;
 namespace Classroom.Student;
 
 internal sealed class StationTools(ClassroomApi api, string storage, Action<string> notify, Action policyChanged,
-    Action<bool> audioChanged, Func<string> allowGuest, Func<string> signOut, Func<bool> canShowDesktop) : IDisposable
+    Action<bool> audioChanged, Func<string> allowGuest, Func<string> signOut, Guid windowsSessionInstance,
+    Func<bool> canShowDesktop) : IDisposable
 {
     private volatile AccessSettings settings = AccessSettings.Open;
     private readonly WindowsWebPolicy nativeWeb = new();
@@ -17,6 +20,7 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
     private readonly InstalledPrograms programs = new();
     private bool busy;
     private static readonly string Updater = Path.Combine(AppContext.BaseDirectory, ProductIdentity.StationUpdater + ".exe");
+    private static readonly RuntimeJournal UpdateJournal = new("Student", "updater");
     internal static bool CanUpdate => File.Exists(Updater);
     private int generation;
     private TaskReport? pendingReport;
@@ -130,13 +134,27 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
     {
         try
         {
+            if (DeviceTask.ManagesWindowsSession(task.Kind))
+            {
+                if (task.WindowsSessionInstance != windowsSessionInstance)
+                    throw new InvalidOperationException("เซสชัน Windows เปลี่ยนหรือปิดไปแล้ว");
+                stop.ThrowIfCancellationRequested();
+                return new TaskReport(task.Id, true, WindowsStudentSession.Execute(task.Kind));
+            }
             if (task.Kind == DeviceAction.UpdateProgram)
             {
                 if (!LanRelease.IsThreePartVersion(task.Text) || api.Origin.Scheme != "https" || !CanUpdate)
                     throw new InvalidOperationException("เครื่องนี้ยังไม่พร้อมอัปเดตผ่าน LAN");
-                var worker = Path.Combine(Path.GetTempPath(), ProductIdentity.StationUpdater + " Worker.exe");
+                using var account = WindowsIdentity.GetCurrent();
+                if (new WindowsPrincipal(account).IsInRole(WindowsBuiltInRole.Administrator))
+                    throw new InvalidOperationException("โปรแกรมผู้ใช้เปิดด้วยสิทธิ์ผู้ดูแล กรุณาปิดแล้วเปิดใหม่แบบปกติก่อนอัปเดตผ่าน LAN");
+                var temporaryDirectory = Path.GetTempPath();
+                var worker = Path.Combine(temporaryDirectory, ProductIdentity.StationUpdater + " Worker.exe");
                 File.Copy(Updater, worker, overwrite: true);
-                var launch = new ProcessStartInfo(worker) { UseShellExecute = false, CreateNoWindow = true };
+                var launch = new ProcessStartInfo(worker)
+                {
+                    UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = temporaryDirectory
+                };
                 launch.ArgumentList.Add(task.Id.ToString("D"));
                 launch.ArgumentList.Add(task.Text!);
                 using var process = Process.Start(launch) ?? throw new InvalidOperationException("เปิดตัวช่วยอัปเดตไม่สำเร็จ");
@@ -174,9 +192,24 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
             return new TaskReport(task.Id, true, detail);
         }
         catch (Exception error) when (error is InvalidOperationException or IOException or ArgumentException or
-            System.ComponentModel.Win32Exception or UnauthorizedAccessException or System.Runtime.InteropServices.COMException or
+            Win32Exception or UnauthorizedAccessException or System.Runtime.InteropServices.COMException or
             HttpRequestException or OperationCanceledException)
         {
+            if (task.Kind == DeviceAction.UpdateProgram)
+            {
+                UpdateJournal.Write("lan_update_launch_failed", error: error, reason: error.Message);
+                var launchDetail = error switch
+                {
+                    Win32Exception { NativeErrorCode: 740 } => "Windows กำหนดให้ตัวช่วยอัปเดตขอสิทธิ์ผู้ดูแล กรุณาซ่อมแซมการติดตั้งที่เครื่องนี้",
+                    UnauthorizedAccessException or Win32Exception { NativeErrorCode: 5 } =>
+                        "บัญชี Windows ไม่มีสิทธิ์สร้างหรือเปิดตัวช่วยอัปเดตในโฟลเดอร์ชั่วคราว",
+                    IOException when (error.HResult & 0xffff) is 32 or 33 => "ตัวช่วยอัปเดตกำลังถูกใช้งาน ลองสั่งใหม่เมื่อคำสั่งเดิมเสร็จ",
+                    IOException when (error.HResult & 0xffff) is 39 or 112 => "พื้นที่ไม่พอสำหรับสร้างตัวช่วยอัปเดต",
+                    InvalidOperationException => error.Message,
+                    _ => "เตรียมตัวช่วยอัปเดตไม่สำเร็จ ตรวจบันทึกอัปเดตที่เครื่องผู้ใช้"
+                };
+                return new TaskReport(task.Id, false, launchDetail);
+            }
             var detail = error is InvalidOperationException ? error.Message : "Windows หรือการเชื่อมต่อไม่พร้อมสำหรับคำสั่งนี้";
             return new TaskReport(task.Id, false, detail.Length > 180 ? detail[..180] : detail);
         }

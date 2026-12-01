@@ -259,6 +259,42 @@ try {
   assert.deepEqual((await (await desk(one)).json()).tasks, []);
   await plan({ desks: [], control: false, broadcast: false });
   console.log('PASS desktop actions are scoped and video, remote input and Show Desktop pause during protected desktop');
+
+  const sessionInstance = randomUUID();
+  const sessionPulse = (instance, unavailable = false, code = 200) => call('/api/station/pulse', {
+    token: one, body: { video: false, management: true, desktopUnavailable: unavailable, windowsSessionInstance: instance }, code
+  });
+  await sessionPulse('00000000-0000-0000-0000-000000000000', false, 400);
+  await sessionPulse(sessionInstance);
+  const sessionDesks = await (await call('/api/teacher/desks', { token: teacher })).json();
+  assert.equal(sessionDesks.find(item => item.id === 'pc01').windowsSessionTools, true);
+  assert.equal(sessionDesks.find(item => item.id === 'pc02').windowsSessionTools, false);
+  assert.ok(sessionDesks.every(item => !('windowsSessionInstance' in item)));
+  await tap('action', { token: one, body: { devices: ['pc01'], kind: 16 }, code: 403 });
+  await tap('action', { body: { devices: ['pc01'], kind: 17, value: 101 }, code: 400 });
+  await tap('action', { body: { devices: ['pc01', 'pc02'], kind: 16 } });
+  await tap('action', { body: { devices: ['pc01'], kind: 17 } });
+  const [disconnect] = (await (await desk(one)).json()).tasks;
+  assert.equal(disconnect.kind, 16);
+  assert.equal(disconnect.windowsSessionInstance, sessionInstance);
+  assert.deepEqual((await (await desk(one)).json()).tasks, []);
+  assert.deepEqual((await (await desk(two)).json()).tasks, []);
+  await desk(two, '/report', { code: 400, body: { id: disconnect.id, success: true, message: 'accepted' } });
+  await desk(one, '/report', { code: 204, body: { id: disconnect.id, success: true, message: 'accepted' } });
+  await tap('action', { body: { devices: ['pc01'], kind: 17 } });
+  const replacement = randomUUID();
+  await sessionPulse(replacement);
+  assert.deepEqual((await (await desk(one)).json()).tasks, []);
+  await tap('action', { body: { devices: ['pc01'], kind: 17 } });
+  const [logoff] = (await (await desk(one)).json()).tasks;
+  assert.equal(logoff.kind, 17);
+  assert.equal(logoff.windowsSessionInstance, replacement);
+  await desk(one, '/report', { code: 204, body: { id: logoff.id, success: true, message: 'accepted' } });
+  await sessionPulse(replacement, true);
+  await tap('action', { body: { devices: ['pc01'], kind: 16 } });
+  assert.deepEqual((await (await desk(one)).json()).tasks, []);
+  console.log('PASS Windows session actions require a live eligible session and are bound to the original station and session');
+
   await ping(one);
   assert.equal((await (await tap('web-status')).json()).find(row => row.device === 'pc01').status, 'pending');
   await call('/api/station/pulse', {

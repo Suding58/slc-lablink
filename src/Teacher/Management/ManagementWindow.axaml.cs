@@ -285,16 +285,13 @@ public partial class ManagementWindow : UserControl, IDisposable
         { if (active) Feedback.Text = "บันทึก MAC ไม่สำเร็จ ตรวจการเชื่อมต่อและการจับคู่ของเครื่อง"; }
     }
 
-    private async void OnCloseOpenApps(object sender, RoutedEventArgs e)
+    private async void OnForceCloseOpenApps(object sender, RoutedEventArgs e)
     {
         var targets = Selected();
         if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
-        var force = sender is Button { Tag: "Force" };
-        var message = force
-            ? $"บังคับปิดโปรแกรมที่ยังเปิดอยู่บน {targets.Length} เครื่องหรือไม่ งานที่ยังไม่ได้บันทึกอาจหาย"
-            : $"ส่งคำขอปิดโปรแกรมที่เปิดอยู่บน {targets.Length} เครื่องหรือไม่ โปรแกรมที่มีงานค้างอาจขอให้บันทึกก่อน";
-        if (!await Confirm(message, force ? "บังคับปิดโปรแกรม" : "ปิดโปรแกรมที่เปิดอยู่")) return;
-        if (active) await Send(force ? DeviceAction.ForceCloseOpenApps : DeviceAction.CloseOpenApps, targets, null, null);
+        var message = $"บังคับปิดโปรแกรมที่ยังเปิดอยู่บน {targets.Length} เครื่องหรือไม่ งานที่ยังไม่ได้บันทึกอาจหาย";
+        if (!await Confirm(message, "บังคับปิดโปรแกรม")) return;
+        if (active) await Send(DeviceAction.ForceCloseOpenApps, targets, null, null);
     }
 
     private async void OnShowDesktop(object sender, RoutedEventArgs e)
@@ -344,7 +341,11 @@ public partial class ManagementWindow : UserControl, IDisposable
                 new PowerOrderRequest(targets.Select(desk => desk.Id).ToArray(), action, seconds), lifetime.Token);
             var count = response.Count(item => item.Status == (action is null ? "cancelled" : "scheduled"));
             RenderPower(response);
-            Feedback.Text = action is null ? $"ยกเลิกแล้ว {count} เครื่อง" : $"กำลังนับถอยหลัง {count} เครื่อง";
+            var blocked = response.Count(item => item.Status is "shared-host" or "unverified-host");
+            Feedback.Text = action is null ? $"ยกเลิกแล้ว {count} เครื่อง" :
+                blocked == 0 ? $"กำลังนับถอยหลัง {count} เครื่อง" :
+                count == 0 ? $"งดส่งคำสั่ง {blocked} เครื่อง · ดูเหตุผลรายเครื่อง" :
+                $"กำลังนับถอยหลัง {count} เครื่อง · งดส่งคำสั่ง {blocked} เครื่อง";
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
         { Feedback.Text = "ส่งคำสั่งไม่ได้ ตรวจการเชื่อมต่อแล้วลองอีกครั้ง"; }
@@ -374,6 +375,8 @@ public partial class ManagementWindow : UserControl, IDisposable
                 "submitted" => "Windows รับคำสั่งแล้ว",
                 "offline" => "เครื่องออฟไลน์",
                 "unsupported" => "อัปเดตโปรแกรมผู้ใช้ก่อน",
+                "shared-host" => "งดปิดหรือรีสตาร์ต · ใช้ Windows ร่วมกับเครื่องอื่น",
+                "unverified-host" => "งดปิดหรือรีสตาร์ต · ยังยืนยันว่าเป็นเครื่องแยกไม่ได้",
                 "expired" => "เครื่องไม่ได้รับคำสั่งทันเวลา",
                 "unconfirmed" => "ยังไม่ได้รับผลยืนยันจาก Windows",
                 "failed" => item.WindowsError switch
@@ -397,6 +400,18 @@ public partial class ManagementWindow : UserControl, IDisposable
             : $"อนุญาตให้ {targets.Length} เครื่องเข้าใช้งานโดยไม่ระบุเลขประจำตัวหรือไม่";
         if (!await Confirm(prompt, Caption(tag))) return;
         await Send(kind, targets, null, null);
+    }
+
+    private async void OnWindowsSession(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string tag } || !Enum.TryParse<DeviceAction>(tag, out var kind) ||
+            kind is not (DeviceAction.DisconnectWindowsSession or DeviceAction.LogOffWindowsSession)) return;
+        var targets = Selected();
+        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
+        var prompt = kind == DeviceAction.DisconnectWindowsSession
+            ? $"ตัดการเชื่อมต่อเซสชัน Windows ของเครื่องที่เลือก {targets.Length} เครื่องหรือไม่ ผู้ใช้สามารถเชื่อมต่อกลับมายังเซสชันเดิมได้ตามนโยบาย Windows"
+            : $"ออกจาก Windows ของเครื่องที่เลือก {targets.Length} เครื่องหรือไม่ โปรแกรมในเซสชันจะปิดและงานที่ยังไม่ได้บันทึกอาจสูญหาย";
+        if (await Confirm(prompt, Caption(tag)) && active) await Send(kind, targets, null, null);
     }
 
     private async void OnMute(object sender, RoutedEventArgs e) =>
@@ -611,7 +626,8 @@ public partial class ManagementWindow : UserControl, IDisposable
                 "sent" when item.Action == "UpdateProgram" => "กำลังอัปเดต", "sent" => "รอผลจากเครื่อง",
                 "done" when item.Action == "ReceiveFile" => "รับไฟล์แล้ว",
                 "done" when item.Action == "SetWallpaper" => "ตั้งพื้นหลังแล้ว",
-                "done" when item.Action is "Shutdown" or "Restart" or "OpenWeb" or "OpenApp" => "ส่งให้ Windows แล้ว",
+                "done" when item.Action is "Shutdown" or "Restart" or "OpenWeb" or "OpenApp" or
+                    "DisconnectWindowsSession" or "LogOffWindowsSession" => "ส่งให้ Windows แล้ว",
                 "done" => "สำเร็จ", "submitted" => "ส่งแล้ว", "offline" => "ออฟไลน์",
                 "expired" => "หมดเวลารอผล", _ => "ไม่สำเร็จ"
             }, item.Detail, Status(item) is "done" or "submitted", Status(item) is "failed" or "expired" or "offline")).ToArray();
@@ -624,8 +640,9 @@ public partial class ManagementWindow : UserControl, IDisposable
         "OpenWeb" => "เปิดเว็บไซต์", "OpenApp" => "เปิดโปรแกรม", "Shutdown" => "ปิดเครื่อง",
         "Restart" => "เริ่มเครื่องใหม่", "Wake" => "เปิดเครื่อง", "SetVolume" or "AdjustVolume" => "ปรับระดับเสียง",
         "SetMute" => "เปิดหรือปิดเสียง", "ReceiveFile" => "ส่งไฟล์", "AllowGuest" => "อนุญาตเข้าใช้งาน",
-        "SetWallpaper" => "ตั้งพื้นหลัง Desktop", "SignOut" => "ออกจากระบบ",
+        "SetWallpaper" => "ตั้งพื้นหลัง Desktop", "SignOut" => "ออกจาก SLC LabLink",
         "CloseOpenApps" => "ปิดโปรแกรมที่เปิดอยู่", "UpdateProgram" => "อัปเดตโปรแกรม",
+        "DisconnectWindowsSession" => "ตัดการเชื่อมต่อเซสชัน Windows", "LogOffWindowsSession" => "ออกจาก Windows",
         "ForceCloseOpenApps" => "บังคับปิดโปรแกรม", "ShowDesktop" => "แสดงเดสก์ท็อป", _ => kind
     };
 

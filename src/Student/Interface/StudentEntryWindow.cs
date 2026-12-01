@@ -2,12 +2,13 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Classroom.Client;
 using Classroom.Desktop;
 using static Classroom.Desktop.DesktopTheme;
 using Panel = Avalonia.Controls.Panel;
 using TextBox = Avalonia.Controls.TextBox;
-using KeyEventArgs = Avalonia.Input.KeyEventArgs;
+using Forms = System.Windows.Forms;
 
 namespace Classroom.Student;
 
@@ -16,22 +17,26 @@ internal sealed class StudentEntryWindow : Window
     private readonly DesktopTheme theme;
     private readonly string station;
     private readonly Func<string, Task<string?>> signIn;
+    private readonly Func<Task<bool>> enterAsGuest;
     private readonly TextBox number;
     private readonly TextBlock feedback = new() { TextWrapping = TextWrapping.Wrap, IsVisible = false };
     private readonly List<Window> covers = [];
     private PixelRect[] covered = [];
+    private StationHotkey? guestHotkey;
     private bool interacting;
+    private bool requestingGuest;
     private bool ending;
 
     private readonly Action? toggleTheme;
     private IBrush LoginBackdrop => theme.Dark ? Paint(theme.Canvas) : Avalonia.Media.Brushes.White;
 
-    public StudentEntryWindow(DesktopTheme theme, string station, Func<string, Task<string?>> signIn, Action guest,
+    public StudentEntryWindow(DesktopTheme theme, string station, Func<string, Task<string?>> signIn, Func<Task<bool>> enterAsGuest,
         Action? toggleTheme = null)
     {
         this.theme = theme;
         this.station = station;
         this.signIn = signIn;
+        this.enterAsGuest = enterAsGuest;
         this.toggleTheme = toggleTheme;
         Title = ProductIdentity.WindowTitle("เข้าสู่ระบบผู้ใช้", typeof(StudentEntryWindow).Assembly);
         CanResize = false;
@@ -46,10 +51,15 @@ internal sealed class StudentEntryWindow : Window
         {
             if (e.Key != Key.F10 || e.KeyModifiers != (KeyModifiers.Control | KeyModifiers.Alt)) return;
             e.Handled = true;
-            guest();
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            if (guestHotkey?.Registered != true) _ = RequestGuest();
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         Closing += (_, args) => args.Cancel = !ending && args.CloseReason == WindowCloseReason.WindowClosing;
-        Opened += (_, _) => number.Focus();
+        Opened += (_, _) =>
+        {
+            guestHotkey = new StationHotkey(Forms.Keys.F10, () => Dispatcher.UIThread.Post(async () => await RequestGuest()));
+            number.Focus();
+        };
+        Closed += (_, _) => guestHotkey?.Dispose();
         RefreshTheme();
     }
 
@@ -68,7 +78,7 @@ internal sealed class StudentEntryWindow : Window
         enter.HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center;
         enter.Click += async (_, _) =>
         {
-            if (interacting) return;
+            if (interacting || requestingGuest) return;
             interacting = true;
             number.IsEnabled = enter.IsEnabled = false;
             feedback.Text = "กำลังตรวจเลขประจำตัว";
@@ -76,7 +86,7 @@ internal sealed class StudentEntryWindow : Window
             try
             {
                 var problem = await signIn(number.Text?.Trim() ?? "");
-                if (!ending && problem is not null) feedback.Text = problem;
+                if (!ending && !requestingGuest && problem is not null) feedback.Text = problem;
             }
             finally
             {
@@ -100,6 +110,19 @@ internal sealed class StudentEntryWindow : Window
     {
         feedback.Text = text;
         feedback.IsVisible = true;
+    }
+
+    private async Task RequestGuest()
+    {
+        if (ending || !IsVisible || requestingGuest) return;
+        requestingGuest = true;
+        ShowFeedback("กำลังเปิดให้เข้าใช้งานโดยไม่ระบุเลขประจำตัว");
+        try
+        {
+            if (!await enterAsGuest() && !ending)
+                ShowFeedback("ยังเข้าใช้งานไม่ได้ ลองกด Ctrl+Alt+F10 อีกครั้งเมื่อเครื่องพร้อม");
+        }
+        finally { requestingGuest = false; }
     }
 
     public void BringForward(bool activate)

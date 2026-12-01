@@ -87,10 +87,11 @@ internal sealed class PowerCountdown : IDisposable
         }
         if (stop.IsCancellationRequested) return;
 
-        int? windowsError = confirmed == next.Action ? WindowsPower.Request(confirmed) : null;
-        receipt = new(next.Id, windowsError == 0, windowsError is > 0 ? windowsError : null);
-        if (!receipt.Success) Program.Journal.Write("power_request_failed", reason: windowsError is { } code
-            ? $"Windows error {code}" : "Unexpected device action");
+        var block = PowerBlockReason.None;
+        int? windowsError = confirmed == next.Action ? WindowsPower.Request(confirmed, api.Origin, out block) : null;
+        receipt = new(next.Id, windowsError == 0, windowsError is > 0 && block == PowerBlockReason.None ? windowsError : null, block);
+        if (!receipt.Success) Program.Journal.Write("power_request_failed", reason: block != PowerBlockReason.None ? block.ToString() :
+            windowsError is { } code ? $"Windows error {code}" : "Unexpected device action");
         await FlushReceipt(api, stop);
     }
 

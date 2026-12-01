@@ -32,7 +32,7 @@ internal sealed class StudentApp : Avalonia.Application
             if (Probe is null)
             {
                 desktop.ShutdownRequested += (_, _) => Program.Journal.Write("windows_shutdown_requested");
-                var hotkey = new StationSettingsHotkey(() => Dispatcher.UIThread.Post(() => openSettings?.Invoke()));
+                var hotkey = new StationHotkey(Forms.Keys.F11, () => Dispatcher.UIThread.Post(() => openSettings?.Invoke()));
                 desktop.Exit += (_, _) => { hotkey.Dispose(); stopCurrent?.Invoke(); };
             }
             if (Config.PendingPairing is null)

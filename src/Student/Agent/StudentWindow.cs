@@ -23,6 +23,10 @@ internal sealed class StudentWindow : Form
     private AgentConfig config;
     private readonly ClassroomApi api;
     private readonly string? detectedWakeMac;
+    private readonly Guid windowsSessionInstance = Guid.NewGuid();
+    private bool windowsSessionAvailable;
+    private PowerBlockReason powerBlock;
+    private long nextPowerHostCheck;
     private readonly PowerCountdown powerCountdown = new();
     private readonly ScreenPublisher publisher;
     private readonly Outbox outbox;
@@ -105,6 +109,7 @@ internal sealed class StudentWindow : Form
             "ClassroomMvp", config.DeviceId!);
         outbox = new Outbox(storage);
         tools = new StationTools(api, storage, NotifyFromTeacher, ReviewPolicies, SetAudioNotice, GrantGuest, SignOutFromTeacher,
+            windowsSessionInstance,
             () => !desktopLocked && !Waiting && !classroomLocks.Applied.HasFlag(StationLocks.Screen) &&
                 wantedMedia is not { Broadcast: true, BroadcastFullScreen: true });
         videoCache = Path.Combine(storage, "webview");
@@ -254,7 +259,7 @@ internal sealed class StudentWindow : Form
             $"api/station/workflow/collections/{id:D}?name={Uri.EscapeDataString(name)}", attachment, lifetime.Token);
     }, null);
     public Task<string?> RequestLogin(string id) => FromHome(() => Login(id), null);
-    public void RequestGuest() => OnUi(ContinueAsGuest);
+    public Task<bool> RequestGuest() => FromHome(() => Task.FromResult(ContinueAsGuest()), false);
     public void RequestSignOut() => OnUi(Logout);
     internal Task<bool> CanOpenSettings() => FromHome(() => Task.FromResult(!desktopLocked && classroomLocks.Applied == StationLocks.None), false);
     internal Task<string?> RequestSettings(AgentConfig requested) => FromHome(() =>
@@ -371,18 +376,19 @@ internal sealed class StudentWindow : Form
         }
     }
 
-    private void ContinueAsGuest()
+    private bool ContinueAsGuest()
     {
-        if (ending || desktopLocked || !Waiting) return;
+        if (ending || desktopLocked || !Waiting) return false;
         guest = true;
-        Record("guest_login", null);
         lastApp = null;
         lastDomain = null;
         var attempt = loginAttempt;
         loginAttempt = null;
-        attempt?.Cancel();
         UpdateStatus();
         ReleaseEntry();
+        attempt?.Cancel();
+        Record("guest_login", null);
+        return true;
     }
 
     private string GrantGuest()
@@ -468,11 +474,17 @@ internal sealed class StudentWindow : Form
     {
         if (occupied || ending) return;
         occupied = true;
-        var started = Stopwatch.GetTimestamp();
         try
         {
+            if (Environment.TickCount64 >= nextPowerHostCheck)
+            {
+                powerBlock = WindowsPower.HostBlock(api.Origin);
+                windowsSessionAvailable = WindowsStudentSession.IsAvailable();
+                nextPowerHostCheck = Environment.TickCount64 + 5000;
+            }
             var desktopAvailable = !desktopLocked && InteractiveDesktop.IsAvailable();
             if (!desktopAvailable && publisher.Mode != "off") publisher.Stop();
+            var started = Stopwatch.GetTimestamp();
             var state = await api.Post<StationState>("api/station/pulse",
                 new StudentPulse(session?.Id, publisher.Video, publisher.Error, ExtendedViewer: true, PresentationModes: true,
                     LockControls: true, AppliedLocks: classroomLocks.Applied, Management: true, WebManagement: tools.NativeWebPrepared,
@@ -488,7 +500,8 @@ internal sealed class StudentWindow : Form
                         typeof(StudentWindow).Assembly.GetName().Version!.ToString(3),
                         StationTools.CanUpdate && api.Origin.Scheme == "https" &&
                             config.CertificateSha256 is { } pin && TlsPin.Valid(pin)), DetectedWakeMac: detectedWakeMac,
-                    DesktopUnavailable: !desktopAvailable, DesktopActions: true),
+                    DesktopUnavailable: !desktopAvailable, DesktopActions: true, PowerBlock: powerBlock,
+                    WindowsSessionInstance: desktopAvailable && windowsSessionAvailable ? windowsSessionInstance : null),
                 lifetime.Token);
             if (ending) return;
             responseMilliseconds = (int)Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds);

@@ -78,6 +78,6 @@ internal static partial class Installer
     private static void RequireSpace(string root, long needed)
     {
         if (AvailableBytes(root) < needed)
-            throw new IOException($"พื้นที่ว่างไม่พอสำหรับอัปเดต ต้องมีอย่างน้อย {InMiB(needed):N0} MB");
+            throw new InvalidOperationException($"พื้นที่ว่างไม่พอสำหรับอัปเดต ต้องมีอย่างน้อย {InMiB(needed):N0} MB");
     }
 }

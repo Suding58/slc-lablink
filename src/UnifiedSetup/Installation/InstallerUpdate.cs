@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.ComponentModel;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -160,6 +161,8 @@ internal static partial class Installer
         var zip = staging + ".zip";
         string? cleanupWarning;
         string? shortcutWarning = null;
+        string? completionWarning;
+        string? stagingWarning = null;
         try
         {
             report(new(8, "กำลังดาวน์โหลดชุดอัปเดตผ่าน LAN"));
@@ -245,16 +248,35 @@ internal static partial class Installer
                 RemoveLegacyStudentRegistration();
                 if (!File.Exists(Path.Combine(App(root), "extension", "manifest.json")))
                     LegacyBrowserRegistration.Remove(Local);
-                if (!deferStart) StartStudentSupervisor();
+                if (!deferStart)
+                {
+                    try { StartStudentSupervisor(); }
+                    catch (Exception error) when (remoteStudent && error is IOException or Win32Exception or UnauthorizedAccessException)
+                    {
+                        new RuntimeJournal("Student", "updater").Write("lan_update_restart_failed", error: error, reason: error.Message);
+                        cleanupWarning = CombineCleanupWarnings(cleanupWarning,
+                            "ติดตั้งไฟล์แล้ว แต่เปิดโปรแกรมใหม่ไม่สำเร็จ ให้เปิดโปรแกรมหรือเข้าสู่ Windows ใหม่");
+                    }
+                }
             }
             report(new(97, "กำลังบันทึกข้อมูลโปรแกรมใน Windows"));
-            return CombineCleanupWarnings(CombineCleanupWarnings(cleanupWarning, shortcutWarning), RegisterInstalledProduct(role));
+            completionWarning = CombineCleanupWarnings(CombineCleanupWarnings(cleanupWarning, shortcutWarning), RegisterInstalledProduct(role));
         }
         finally
         {
-            File.Delete(zip);
-            RemoveOperationStage(root, staging);
+            try
+            {
+                try { File.Delete(zip); }
+                finally { RemoveOperationStage(root, staging); }
+            }
+            catch (Exception error) when (remoteStudent &&
+                error is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                new RuntimeJournal("Student", "updater").Write("lan_update_cleanup_failed", error: error, reason: error.Message);
+                stagingWarning = "ลบไฟล์ชั่วคราวไม่ครบ ดูรายละเอียดในบันทึกอัปเดต";
+            }
         }
+        return CombineCleanupWarnings(completionWarning, stagingWarning);
     }
 
 }

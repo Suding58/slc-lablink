@@ -1,8 +1,8 @@
 <Project>
   <PropertyGroup>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <!-- LAN updaters already deployed compare the assembly version numerically. -->
-    <LanBuildVersion Condition="'$(LanBuildVersion)' == '' and '$(Version)' == '1.0.2'">1.6.75</LanBuildVersion>
+    <LanBuildVersion Condition="'$(LanBuildVersion)' == '' and '$(Version)' == '1.0.3'">1.6.80</LanBuildVersion>
     <AssemblyVersion Condition="'$(LanBuildVersion)' != ''">$(LanBuildVersion).0</AssemblyVersion>
     <FileVersion Condition="'$(LanBuildVersion)' != ''">$(Version).0</FileVersion>
     <Company>SAMSUDIN MAMA</Company>

@@ -16,6 +16,7 @@ internal sealed partial class SetupWindow : Window
     private const double WindowWidth = 1024;
     private const double WindowHeight = 720;
     private const double SidebarWidth = 258;
+    private const string DefaultStudentSettingsPassword = "123456789";
 
     private enum Role { Teacher, Student }
     private enum SetupMode { Install, Update, Repair, Recover }
@@ -35,6 +36,7 @@ internal sealed partial class SetupWindow : Window
     private string port = "5078";
     private string studentRoomName = "";
     private string studentStationName = "";
+    private bool studentSettingsPasswordInitialized;
     private string studentSettingsPassword = "";
     private string studentSettingsConfirmation = "";
     private AgentConfig? stationProfile;
@@ -806,10 +808,17 @@ internal sealed partial class SetupWindow : Window
             usingInstalledStudentProfile = false;
             studentRoomName = "";
             studentStationName = "";
+            studentSettingsPasswordInitialized = false;
             studentSettingsPassword = studentSettingsConfirmation = "";
             previousStudentConfig = null;
             readStudentConfig = false;
             keepStudentPairing = true;
+        }
+        if (destination == Step.StudentLifecycle && !studentSettingsPasswordInitialized)
+        {
+            studentSettingsPasswordInitialized = true;
+            if (!StationSettingsPassword.IsConfigured)
+                studentSettingsPassword = studentSettingsConfirmation = DefaultStudentSettingsPassword;
         }
         if (destination == Step.Settings && IsTeacher && !teacherSettingsRead)
         {

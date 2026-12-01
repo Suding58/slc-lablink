@@ -18,10 +18,11 @@ internal sealed class PowerService
                 order.Action is not (DeviceAction.Shutdown or DeviceAction.Restart)) return;
             var confirmed = await api.Post<DeviceAction>($"api/station/workflow/power/service/{order.Id:D}/claim", new { }, stop);
             if (stop.IsCancellationRequested) return;
-            int? error = confirmed == order.Action ? WindowsPower.Request(confirmed) : null;
-            receipt = new(order.Id, error == 0, error is > 0 ? error : null);
-            if (!receipt.Success) journal.Write("power_request_failed", reason: error is { } code
-                ? $"Windows error {code}" : "Unexpected device action");
+            var block = PowerBlockReason.None;
+            int? error = confirmed == order.Action ? WindowsPower.Request(confirmed, api.Origin, out block) : null;
+            receipt = new(order.Id, error == 0, error is > 0 && block == PowerBlockReason.None ? error : null, block);
+            if (!receipt.Success) journal.Write("power_request_failed", reason: block != PowerBlockReason.None ? block.ToString() :
+                error is { } code ? $"Windows error {code}" : "Unexpected device action");
             await Flush(api, stop);
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException or

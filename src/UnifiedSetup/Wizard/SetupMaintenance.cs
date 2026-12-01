@@ -81,7 +81,8 @@ internal sealed partial class SetupWindow
 
     private Control StudentLifecyclePage()
     {
-        var password = Input("รหัสตั้งค่าเครื่อง", StationSettingsPassword.IsConfigured ? "เว้นว่างเพื่อใช้รหัสเดิม" : "อย่างน้อย 8 ตัวอักษร",
+        var hasPassword = StationSettingsPassword.IsConfigured;
+        var password = Input("รหัสตั้งค่าเครื่อง", hasPassword ? "เว้นว่างเพื่อใช้รหัสเดิม" : "อย่างน้อย 8 ตัวอักษร",
             studentSettingsPassword, value => studentSettingsPassword = value);
         var confirmation = Input("ยืนยันรหัสตั้งค่า", "กรอกรหัสอีกครั้ง", studentSettingsConfirmation,
             value => studentSettingsConfirmation = value);
@@ -93,6 +94,8 @@ internal sealed partial class SetupWindow
         return Column(12, Section("การทำงานบนเครื่องผู้ใช้",
             Column(0, SummaryRow("เข้า Windows", $"เปิด {ProductIdentity.Name} บนเครื่องผู้ใช้โดยอัตโนมัติ"),
                 SummaryRow("เปิดโปรแกรมใหม่", "เริ่มใหม่เมื่อโปรแกรมหยุดหรือถูก End task"))),
-            Section("รหัสสำหรับ Ctrl+Alt+F11", Column(5, fields, Label("ใช้ปลดล็อกหน้าตั้งค่าบนเครื่องนี้ได้แม้ผู้ดูแลออฟไลน์", 13, Muted))));
+            Section("รหัสสำหรับ Ctrl+Alt+F11", Column(5, fields, Label(hasPassword
+                ? "เว้นทั้งสองช่องเพื่อใช้รหัสเดิม"
+                : "เปลี่ยนรหัสเริ่มต้นได้ก่อนติดตั้ง ใช้ปลดล็อกหน้าตั้งค่าแม้ผู้ดูแลออฟไลน์", 13, Muted))));
     }
 }

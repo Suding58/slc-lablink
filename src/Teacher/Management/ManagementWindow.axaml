@@ -294,19 +294,13 @@
                                                 <TextBlock Text="เข้าโดยไม่ใส่เลข" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
-                                        <Button Classes="tool-button" Click="OnStudentAccess" Tag="SignOut" HorizontalAlignment="Left" AutomationProperties.Name="สั่งออกจากระบบ…">
+                                        <Button Classes="tool-button" Click="OnStudentAccess" Tag="SignOut" HorizontalAlignment="Left" AutomationProperties.Name="ออกจาก SLC LabLink…">
                                             <StackPanel Orientation="Horizontal" Spacing="7">
                                                 <desktop:SolarGlyph Glyph="logout-2"/>
-                                                <TextBlock Text="สั่งออกจากระบบ…" VerticalAlignment="Center"/>
+                                                <TextBlock Text="ออกจาก SLC LabLink…" VerticalAlignment="Center"/>
                                             </StackPanel>
                                         </Button>
-                                        <Button Classes="tool-button" Click="OnCloseOpenApps" HorizontalAlignment="Left" AutomationProperties.Name="ปิดโปรแกรมที่เปิดอยู่…">
-                                            <StackPanel Orientation="Horizontal" Spacing="7">
-                                                <desktop:SolarGlyph Glyph="close-circle"/>
-                                                <TextBlock Text="ปิดโปรแกรมที่เปิดอยู่…" VerticalAlignment="Center"/>
-                                            </StackPanel>
-                                        </Button>
-                                        <Button Classes="tool-button" Click="OnCloseOpenApps" Tag="Force" HorizontalAlignment="Left">
+                                        <Button Classes="tool-button" Click="OnForceCloseOpenApps" HorizontalAlignment="Left" AutomationProperties.Name="บังคับปิดโปรแกรม…">
                                             <StackPanel Orientation="Horizontal" Spacing="7">
                                                 <desktop:SolarGlyph Glyph="close-circle"/>
                                                 <TextBlock Text="บังคับปิดโปรแกรม…" VerticalAlignment="Center"/>
@@ -375,6 +369,31 @@
                                 </StackPanel>
                             </Border>
                             </Grid>
+                            <Border Classes="tool-card inset">
+                                <StackPanel Spacing="8">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Border Classes="glyph-tile"><desktop:SolarGlyph Glyph="monitor"/></Border>
+                                        <TextBlock Classes="section-title" Text="เซสชัน Windows"/>
+                                    </StackPanel>
+                                    <TextBlock Classes="subtle" Text="ใช้กับผู้ใช้ที่เชื่อมต่อ Windows จากเครื่องลูก" TextWrapping="Wrap"/>
+                                    <WrapPanel Classes="actions">
+                                        <Button Classes="tool-button" Click="OnWindowsSession" Tag="DisconnectWindowsSession" HorizontalAlignment="Left"
+                                                AutomationProperties.Name="ตัดการเชื่อมต่อเซสชัน Windows…">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="monitor-off"/>
+                                                <TextBlock Text="ตัดการเชื่อมต่อเซสชัน…" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="tool-button" Click="OnWindowsSession" Tag="LogOffWindowsSession" HorizontalAlignment="Left"
+                                                AutomationProperties.Name="ออกจาก Windows…">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <desktop:SolarGlyph Glyph="logout-2"/>
+                                                <TextBlock Text="ออกจาก Windows…" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                        </Button>
+                                    </WrapPanel>
+                                </StackPanel>
+                            </Border>
                             <Border Classes="tool-card inset">
                                 <StackPanel Spacing="8">
                                     <StackPanel Orientation="Horizontal" Spacing="8">

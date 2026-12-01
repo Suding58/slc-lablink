@@ -240,7 +240,8 @@ sealed class Management(School school, Room room)
         DeviceAction.AdjustVolume => request.Value is >= -50 and <= 50 and not 0,
         DeviceAction.SetMute => request.Value is 0 or 1,
         DeviceAction.SignOut or DeviceAction.CloseOpenApps or DeviceAction.UpdateProgram or
-            DeviceAction.ForceCloseOpenApps or DeviceAction.ShowDesktop =>
+            DeviceAction.ForceCloseOpenApps or DeviceAction.ShowDesktop or
+            DeviceAction.DisconnectWindowsSession or DeviceAction.LogOffWindowsSession =>
             request.Text is null && request.Value is null,
         DeviceAction.Wake or DeviceAction.AllowGuest => true,
         _ => false
@@ -280,6 +281,7 @@ sealed class Management(School school, Room room)
         FileDestination? destination = null, LanUpdateMode? updateMode = null)
     {
         var online = room.Desks().Where(desk => desk.Online).ToDictionary(desk => desk.Id);
+        var sessionAction = DeviceTask.ManagesWindowsSession(kind);
         var release = kind == DeviceAction.UpdateProgram ? LanReleases.Current("student") : null;
         var batch = Guid.NewGuid();
         lock (gate)
@@ -294,6 +296,15 @@ sealed class Management(School school, Room room)
                 online.TryGetValue(id, out var desk);
                 string? issue = desk is null ? "เครื่องออฟไลน์ขณะส่งคำสั่ง"
                     : !desk.Management ? "เครื่องออนไลน์ แต่ยังไม่รองรับคำสั่ง" : null;
+                Guid? windowsSession = null;
+                if (issue is null && sessionAction)
+                {
+                    windowsSession = room.WindowsSessionInstance(id);
+                    if (windowsSession is null) issue = "ไม่พบเซสชัน Windows ระยะไกลที่จัดการได้";
+                    else if (work.Values.Any(item => item.Device == id && item.Task.WindowsSessionInstance == windowsSession &&
+                        item.Status is "queued" or "sent"))
+                        issue = "เซสชันนี้มีคำสั่ง Windows ที่รอดำเนินการอยู่แล้ว";
+                }
                 if (issue is null && kind == DeviceAction.AllowGuest && desk!.Entry != EntryState.Waiting)
                     issue = "เครื่องยังไม่อยู่ที่หน้าใส่เลขประจำตัว";
                 if (issue is null && kind == DeviceAction.SetWallpaper && !desk!.WallpaperTools)
@@ -343,7 +354,7 @@ sealed class Management(School school, Room room)
                 Add(id, kind, release?.Version ?? text, value, eligible ? file : null,
                     eligible ? "queued" : desk is null ? "offline" : "failed",
                     issue ?? (kind == DeviceAction.UpdateProgram ? "รอคิวอัปเดต" : "รอเครื่องรับคำสั่ง"), batch, destination,
-                    kind == DeviceAction.UpdateProgram ? updateMode ?? LanUpdateMode.Parallel : null);
+                    kind == DeviceAction.UpdateProgram ? updateMode ?? LanUpdateMode.Parallel : null, windowsSession);
             }
             if (kind == DeviceAction.UpdateProgram) AdvanceUpdates(DateTimeOffset.UtcNow);
             return Results.Ok(true);
@@ -351,12 +362,12 @@ sealed class Management(School school, Room room)
     }
 
     private Guid? Add(string device, DeviceAction kind, string? text, int? value, SharedFile? file, string status, string detail, Guid batch,
-        FileDestination? destination = null, LanUpdateMode? updateMode = null)
+        FileDestination? destination = null, LanUpdateMode? updateMode = null, Guid? windowsSession = null)
     {
         if (work.Count >= 600 && work.Values.Where(item => item.Status is not ("queued" or "sent"))
             .MinBy(item => item.Created) is { } oldest) work.Remove(oldest.Task.Id);
         if (work.Count >= 600) return null;
-        var task = new DeviceTask(Guid.NewGuid(), kind, text, value, destination);
+        var task = new DeviceTask(Guid.NewGuid(), kind, text, value, destination, windowsSession);
         var now = DateTimeOffset.UtcNow;
         var deadline = updateMode is not null && status == "queued"
             ? DateTimeOffset.MaxValue : now.AddSeconds(file is null ? 25 : 90);
@@ -371,14 +382,21 @@ sealed class Management(School school, Room room)
         {
             Sweep();
             var now = DateTimeOffset.UtcNow;
-            var pending = work.Values.Where(item => item.Device == device && item.Status == "queued" &&
-                    item.Deadline != DateTimeOffset.MaxValue)
-                .OrderBy(item => item.Created).Take(1).ToArray();
-            foreach (var item in pending)
-                work[item.Task.Id] = item.UpdateMode is not null
-                    ? item with { Status = "sent", Started = now, Deadline = now + UpdateTimeout, Detail = "เครื่องกำลังดาวน์โหลดและติดตั้งอัปเดต" }
-                    : item with { Status = "sent", Detail = "เครื่องรับคำสั่งแล้ว รอผล" };
-            return new(Policy(device).Effective(), pending.Select(item => item.Task).ToArray(), Listening(device),
+            DeviceTask[] tasks = [];
+            if (work.Values.Where(item => item.Device == device && item.Status == "queued" &&
+                item.Deadline != DateTimeOffset.MaxValue).MinBy(item => item.Created) is { } pending)
+            {
+                if (pending.Task.WindowsSessionInstance is { } expected && room.WindowsSessionInstance(device) != expected)
+                    work[pending.Task.Id] = pending with { Status = "failed", Detail = "เซสชัน Windows เปลี่ยนหรือปิดไปแล้ว" };
+                else
+                {
+                    work[pending.Task.Id] = pending.UpdateMode is not null
+                        ? pending with { Status = "sent", Started = now, Deadline = now + UpdateTimeout, Detail = "เครื่องกำลังดาวน์โหลดและติดตั้งอัปเดต" }
+                        : pending with { Status = "sent", Detail = "เครื่องรับคำสั่งแล้ว รอผล" };
+                    tasks = [pending.Task];
+                }
+            }
+            return new(Policy(device).Effective(), tasks, Listening(device),
                 CurrentInventory(device) is null, Lease(device));
         }
     }

@@ -3,15 +3,19 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Classroom.Client;
 
-public static class WindowsPower
+public static partial class WindowsPower
 {
-    public static int Request(DeviceAction action)
+    public static int Request(DeviceAction action, Uri server, out PowerBlockReason block)
     {
         const int invalidParameter = 87;
+        const int notSupported = 50;
         const uint adjustAndQuery = 0x0020 | 0x0008;
         const uint enabled = 0x00000002;
         const uint plannedApplicationMaintenance = 0x80040001;
+        block = PowerBlockReason.None;
         if (action is not (DeviceAction.Shutdown or DeviceAction.Restart)) return invalidParameter;
+        block = HostBlock(server);
+        if (block != PowerBlockReason.None) return notSupported;
         if (!OpenProcessToken(GetCurrentProcess(), adjustAndQuery, out var token)) return Marshal.GetLastPInvokeError();
         using (token)
         {

@@ -148,7 +148,7 @@ public sealed record FirewallReport(bool Applied, bool Failed);
 public enum DeviceAction
 {
     OpenWeb, OpenApp, Shutdown, Restart, Wake, SetVolume, AdjustVolume, SetMute, ReceiveFile, AllowGuest, SetWallpaper, SignOut,
-    CloseOpenApps, UpdateProgram, ForceCloseOpenApps, ShowDesktop
+    CloseOpenApps, UpdateProgram, ForceCloseOpenApps, ShowDesktop, DisconnectWindowsSession, LogOffWindowsSession
 }
 public enum LanUpdateMode { Sequential, Parallel }
 public sealed record ActionRequest(string[] Devices, DeviceAction Kind, string? Text = null, int? Value = null,
@@ -169,7 +169,12 @@ public sealed record FileDestination(DeliveryRoot Root, string? Subfolder = null
 public sealed record DeliveryFolder(DeliveryRoot Root, string Path);
 public sealed record ManagedProgram(string Id, string Name, string Path, bool StoreApp = false, string? ProcessName = null);
 public sealed record StationInventory(DeliveryFolder[] Folders, ManagedProgram[] Programs);
-public sealed record DeviceTask(Guid Id, DeviceAction Kind, string? Text, int? Value, FileDestination? Destination = null);
+public sealed record DeviceTask(Guid Id, DeviceAction Kind, string? Text, int? Value, FileDestination? Destination = null,
+    Guid? WindowsSessionInstance = null)
+{
+    public static bool ManagesWindowsSession(DeviceAction kind) =>
+        kind is DeviceAction.DisconnectWindowsSession or DeviceAction.LogOffWindowsSession;
+}
 public sealed record TaskReport(Guid Id, bool Success, string Message);
 public sealed record ActionResult(Guid Id, string Device, string Action, string Status, string Detail, DateTimeOffset Time,
     Guid? Batch = null);

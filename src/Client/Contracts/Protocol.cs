@@ -38,7 +38,8 @@ public sealed record StudentPulse(string? SessionId, bool Video, string? VideoEr
     bool WallpaperTools = false, bool SignOutTools = false, bool ScreenNotices = false, string? StationName = null,
     bool AppPolicyReporting = false, string? AppPolicyRevision = null, bool CursorSeparated = false, int? OutputVolume = null, bool Workflow = false,
     bool CloseOpenAppsTools = false, StationVersion? Version = null, string? DetectedWakeMac = null,
-    bool DesktopUnavailable = false, bool DesktopActions = false);
+    bool DesktopUnavailable = false, bool DesktopActions = false, PowerBlockReason PowerBlock = PowerBlockReason.None,
+    Guid? WindowsSessionInstance = null);
 public sealed record StationVersion(string Display, string Build, bool RemoteUpdate = false)
 {
     public bool IsValid() => LanRelease.IsThreePartVersion(Display) && LanRelease.IsThreePartVersion(Build);
@@ -72,7 +73,8 @@ public sealed record Desk(string Id, string Name, bool Online, string? Student, 
     int? OutputVolume = null, bool Workflow = false, string? ServiceIssue = null,
     DateTimeOffset? LockExpires = null, DateTimeOffset? WebExpires = null, bool CloseOpenAppsTools = false,
     StationVersion? Version = null, string? WakeMac = null, string? DetectedWakeMac = null,
-    bool DesktopUnavailable = false, bool DesktopActions = false)
+    bool DesktopUnavailable = false, bool DesktopActions = false, PowerBlockReason PowerBlock = PowerBlockReason.None,
+    bool WindowsSessionTools = false)
 {
     public string StudentLabel()
     {

@@ -78,7 +78,9 @@ internal sealed class StudentHomeWindow : Window
 
     public void Connect(StudentWindow owner) => Dispatcher.UIThread.Post(() => runtime = owner);
 
-    internal async void ShowSettings()
+    internal void ShowSettings() => Dispatcher.UIThread.Post(OpenSettings);
+
+    private async void OpenSettings()
     {
         if (settings is not null) { settings.Activate(); return; }
         if (openingSettings || runtime is not { } agent || closingForRoom) return;
@@ -266,6 +268,7 @@ internal sealed class StudentHomeWindow : Window
     private void ApplyStatus(string connection, StatusTone tone, EntryState login, string? student, bool pending, int? responseMilliseconds = null)
     {
         var signedInNow = state == EntryState.Waiting && login != EntryState.Waiting;
+        if (state != login) settings?.Close();
         state = login;
         if (login == EntryState.Waiting)
         {
@@ -360,7 +363,9 @@ internal sealed class StudentHomeWindow : Window
         if (IsVisible) Hide();
         entry ??= new StudentEntryWindow(theme, config.DeviceId!, id => runtime?.RequestLogin(id) ??
             Task.FromResult<string?>("โปรแกรมบนเครื่องผู้ใช้กำลังเริ่มทำงาน ลองอีกครั้ง"),
-            () => runtime?.RequestGuest(), ToggleTheme);
+            () => settings is null && !closingForRoom && runtime is { } agent
+                ? agent.RequestGuest()
+                : Task.FromResult(false), ToggleTheme);
         entry.BringForward(activate);
     }
 

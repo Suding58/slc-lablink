@@ -338,12 +338,12 @@ station.MapPost("/workflow/help", (ClaimsPrincipal principal, RoomWorkflow workf
 station.MapGet("/workflow/collections", (ClaimsPrincipal principal, RoomWorkflow workflow) => workflow.StationCollections(Identity(principal)));
 station.MapPost("/workflow/collections/{id:guid}", (Guid id, HttpContext context, RoomWorkflow workflow) =>
     workflow.Submit(context, Identity(context.User), id));
-station.MapPost("/workflow/power/{id:guid}/claim", (Guid id, ClaimsPrincipal principal, RoomWorkflow workflow) =>
-    workflow.ClaimPower(Identity(principal), id));
-station.MapGet("/workflow/power/service", (ClaimsPrincipal principal, RoomWorkflow workflow) =>
-    workflow.PollPowerService(Identity(principal)));
-station.MapPost("/workflow/power/service/{id:guid}/claim", (Guid id, ClaimsPrincipal principal, RoomWorkflow workflow) =>
-    workflow.ClaimPower(Identity(principal), id, serviceManaged: true));
+station.MapPost("/workflow/power/{id:guid}/claim", (Guid id, HttpContext context, RoomWorkflow workflow) =>
+    workflow.ClaimPower(Identity(context.User), id, context.Connection.RemoteIpAddress, context.Connection.LocalIpAddress));
+station.MapGet("/workflow/power/service", (HttpContext context, RoomWorkflow workflow) =>
+    workflow.PollPowerService(Identity(context.User), context.Connection.RemoteIpAddress));
+station.MapPost("/workflow/power/service/{id:guid}/claim", (Guid id, HttpContext context, RoomWorkflow workflow) =>
+    workflow.ClaimPower(Identity(context.User), id, context.Connection.RemoteIpAddress, context.Connection.LocalIpAddress, serviceManaged: true));
 station.MapPost("/workflow/power/report", (PowerReceipt receipt, ClaimsPrincipal principal, RoomWorkflow workflow) =>
     workflow.ReportPower(Identity(principal), receipt));
 station.MapPost("/fallback-image", (HttpContext context, Room room, CancellationToken stop) =>
@@ -381,7 +381,8 @@ station.MapPost("/pulse", (StudentPulse pulse, HttpContext context, Room room, A
         pulse.WebRevision is not null && !BrowserRules.ValidRevision(pulse.WebRevision) ||
         pulse.AppPolicyRevision is not null && !BrowserRules.ValidRevision(pulse.AppPolicyRevision) ||
         (pulse.AppliedLocks & ~StationLocks.All) != 0 || !Enum.IsDefined(pulse.Entry) ||
-        pulse.OutputVolume is < 0 or > 100 || pulse.Version is { } build && !build.IsValid() ||
+        pulse.OutputVolume is < 0 or > 100 || pulse.Version is { } build && !build.IsValid() || !Enum.IsDefined(pulse.PowerBlock) ||
+        pulse.WindowsSessionInstance == Guid.Empty ||
         pulse.DetectedWakeMac is { } mac && WakeOnLan.NormalizeMac(mac) is null) return Results.BadRequest();
     var id = Identity(context.User);
     var state = room.Pulse(id, pulse, store.Student(id, pulse.SessionId), context.Connection.RemoteIpAddress);

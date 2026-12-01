@@ -429,7 +429,8 @@ internal static partial class Installer
     {
         var guard = Path.Combine(StudentRoot, ProductIdentity.Supervisor + ".exe");
         bool existing = File.Exists(guard);
-        if (keepProgram && !existing) throw new IOException("ไม่พบโปรแกรมเริ่มอัตโนมัติของเครื่องผู้ใช้");
+        if (keepProgram && !existing)
+            throw new InvalidOperationException("ไม่พบโปรแกรมเริ่มอัตโนมัติของเครื่องผู้ใช้ กรุณาซ่อมแซมการติดตั้ง");
         if (!keepProgram && (replaceProgram || !existing ||
             !Version.TryParse(FileVersionInfo.GetVersionInfo(guard).FileVersion, out var current) ||
             current < new Version(BundleBuildVersion.ToString(3) + ".0")))
@@ -445,15 +446,19 @@ internal static partial class Installer
         }
         var startup = Environment.GetFolderPath(Environment.SpecialFolder.Startup,
             Environment.SpecialFolderOption.DoNotVerify);
-        if (startup.Length == 0) throw new IOException("ไม่พบโฟลเดอร์ Startup ของบัญชี Windows นี้");
-        RegisterStudentStartup(startup, guard);
+        if (startup.Length == 0) throw new InvalidOperationException("ไม่พบโฟลเดอร์ Startup ของบัญชี Windows นี้");
+        RegisterStudentStartup(startup, guard, keepExisting: keepProgram);
     }
 
-    internal static void RegisterStudentStartup(string startup, string guard)
+    internal static void RegisterStudentStartup(string startup, string guard, bool keepExisting = false)
     {
         var shortcut = Path.Combine(startup, ProductIdentity.Supervisor + ".lnk");
-        if (File.Exists(shortcut) && !string.Equals(WindowsShortcut.ReadTarget(shortcut), guard, StringComparison.OrdinalIgnoreCase))
-            throw new IOException("พบทางลัดเปิดอัตโนมัติชื่อเดียวกันที่ชี้ไปยังโปรแกรมอื่น");
+        if (File.Exists(shortcut))
+        {
+            if (!string.Equals(WindowsShortcut.ReadTarget(shortcut), guard, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("พบทางลัดเปิดอัตโนมัติชื่อเดียวกันที่ชี้ไปยังโปรแกรมอื่น");
+            if (keepExisting) return;
+        }
         WindowsShortcut.Save(shortcut, guard, null, ProductIdentity.StudentDisplayName);
     }
 
