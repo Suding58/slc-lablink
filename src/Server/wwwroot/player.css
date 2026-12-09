@@ -12,6 +12,8 @@
 body{margin:0;scrollbar-color:var(--scroll) transparent;scrollbar-width:thin}
 main{padding:2px 3px 5px}
 [hidden]{display:none!important}
+.presentation,.presentation .tile .body{background:#101618}
+.presentation #empty,.presentation .tile :is(.state,.live-dot,.snapshot-label){display:none}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--tile-size,208px)),1fr));gap:12px}
 #focus{margin:0 auto 14px;max-width:1150px}
 .tile{overflow:hidden;border:1px solid var(--line);border-radius:14px;background:var(--tile);box-shadow:0 2px 5px var(--shadow)}

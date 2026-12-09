@@ -152,7 +152,7 @@ public enum DeviceAction
 }
 public enum LanUpdateMode { Sequential, Parallel }
 public sealed record ActionRequest(string[] Devices, DeviceAction Kind, string? Text = null, int? Value = null,
-    LanUpdateMode? UpdateMode = null);
+    LanUpdateMode? UpdateMode = null, string? ExpectedUpdateBuild = null);
 public sealed record PolicyRequest(string[] Devices, AccessSettings? Settings = null, bool WebOnly = false,
     bool AppsOnly = false, bool? Enabled = null, int? DurationSeconds = null);
 public enum DeliveryRoot { Inbox, Desktop, Documents, Downloads }
@@ -170,8 +170,9 @@ public sealed record DeliveryFolder(DeliveryRoot Root, string Path);
 public sealed record ManagedProgram(string Id, string Name, string Path, bool StoreApp = false, string? ProcessName = null);
 public sealed record StationInventory(DeliveryFolder[] Folders, ManagedProgram[] Programs);
 public sealed record DeviceTask(Guid Id, DeviceAction Kind, string? Text, int? Value, FileDestination? Destination = null,
-    Guid? WindowsSessionInstance = null)
+    Guid? WindowsSessionInstance = null, long? FileBytes = null)
 {
+    public long? TransferBytes() => FileBytes ?? Value;
     public static bool ManagesWindowsSession(DeviceAction kind) =>
         kind is DeviceAction.DisconnectWindowsSession or DeviceAction.LogOffWindowsSession;
 }
@@ -184,6 +185,11 @@ public sealed record AudioFrame(long Id, int Rate, int Channels, byte[] Data);
 public static class ManagementLimits
 {
     public const int MaxFileBytes = 10 * 1024 * 1024;
+    public const int PreviousTransferLimit = 1024 * 1024 * 1024;
+    public static TimeSpan TransferTimeout(long bytes) =>
+        TimeSpan.FromSeconds(Math.Clamp(bytes / (1024d * 1024), 1200, TimeSpan.FromDays(7).TotalSeconds));
+    public static long FreeTransferBytes(string folder) =>
+        Math.Max(0, new DriveInfo(Path.GetPathRoot(folder)!).AvailableFreeSpace - 256L * 1024 * 1024);
     public static bool ValidWallpaper(string? name) => ValidFilename(name) &&
         Path.GetExtension(name)?.ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".bmp";
 

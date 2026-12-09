@@ -475,7 +475,7 @@
                                         <Border Classes="glyph-tile mint"><desktop:SolarGlyph Glyph="folder-up"/></Border>
                                         <TextBlock Classes="section-title" Text="ส่งไฟล์"/>
                                     </StackPanel>
-                                    <TextBlock Classes="subtle" Text="เลือกโฟลเดอร์ปลายทางหลังเลือกไฟล์ · สูงสุด 10 MB ต่อไฟล์" TextWrapping="Wrap"/>
+                                    <TextBlock Classes="subtle" Text="เลือกโฟลเดอร์ปลายทางหลังเลือกไฟล์ · ขนาดขึ้นอยู่กับพื้นที่ว่างของทั้งสองเครื่อง" TextWrapping="Wrap"/>
                                     <WrapPanel Classes="actions">
                                         <Button Classes="tool-button primary" Click="OnSendFile" HorizontalAlignment="Left" AutomationProperties.Name="เลือกไฟล์และส่ง…">
                                             <StackPanel Orientation="Horizontal" Spacing="7">

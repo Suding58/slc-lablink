@@ -13,7 +13,8 @@ internal sealed record Feed(string Id, string Label, string Path, string Token, 
     string? IdentityLabel = null, string? LastSeenLabel = null, string? CaptureError = null, bool SeparateCursor = false,
     bool Paused = false, bool ImagesHidden = false, string? SnapshotKey = null, bool DesktopUnavailable = false);
 internal sealed record PlayerMessage(string Kind, string? Id, InputAction? Input, string? State,
-    int Width = 0, int Height = 0, string? Transport = null, int? Fps = null, int? RoundTripMs = null);
+    int Width = 0, int Height = 0, string? Transport = null, int? Fps = null, int? RoundTripMs = null,
+    int? BufferMs = null);
 
 internal sealed class PlayerBridge
 {
@@ -30,11 +31,12 @@ internal sealed class PlayerBridge
 
     public event Action<PlayerMessage>? MessageReceived;
 
-    public PlayerBridge(CoreWebView2 web, Uri origin, string? certificateSha256 = null, bool expanded = false)
+    public PlayerBridge(CoreWebView2 web, Uri origin, string? certificateSha256 = null, bool expanded = false,
+        bool presentation = false)
     {
         this.web = web;
         this.expanded = expanded;
-        player = new Uri(origin, "player.html");
+        player = new Uri(origin, presentation ? "player.html?presentation=1" : "player.html");
         web.Settings.AreDefaultContextMenusEnabled = false;
         web.Settings.AreDevToolsEnabled = false;
         web.Settings.AreBrowserAcceleratorKeysEnabled = false;

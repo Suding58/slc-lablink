@@ -10,6 +10,8 @@ let visibleDesks = null;
 let selectedDesk = null;
 let viewerStatus = null;
 let menuFeed = null;
+const presentation = new URLSearchParams(location.search).has('presentation');
+document.documentElement.classList.toggle('presentation', presentation);
 
 function post(message) {
   window.chrome?.webview?.postMessage(message);
@@ -20,14 +22,14 @@ function isStationViewer(feed) {
 }
 
 function waitingState(feed) {
-  return !feed.spec.focus && feed.snapshot?.width ? 'cached' : feed.hadImage ? 'stale' : 'waiting';
+  return feed.snapshot?.width ? 'cached' : feed.hadImage ? 'stale' : 'waiting';
 }
 
-function rememberFrame(feed, source, width, height) {
-  if (feed.spec.focus || !feed.snapshot || !width || !height) return;
+function rememberFrame(feed, source, width, height, force = false) {
+  if (!feed.snapshot || !width || !height) return;
   const now = performance.now();
-  if (now < feed.nextSnapshot) return;
-  const scale = Math.min(1, 480 / Math.max(width, height));
+  if (!force && now < feed.nextSnapshot) return;
+  const scale = Math.min(1, (presentation ? 1920 : 480) / Math.max(width, height));
   const w = Math.max(1, Math.round(width * scale));
   const h = Math.max(1, Math.round(height * scale));
   if (feed.snapshot.width !== w || feed.snapshot.height !== h) {
@@ -35,7 +37,7 @@ function rememberFrame(feed, source, width, height) {
     feed.snapshot.height = h;
   }
   feed.snapshot.getContext('2d', { alpha: false }).drawImage(source, 0, 0, w, h);
-  feed.nextSnapshot = now + 800;
+  feed.nextSnapshot = now + (presentation ? 350 : 800);
 }
 
 function state(feed, value) {
@@ -103,6 +105,8 @@ window.addEventListener('scroll', () => closeTileMenu(), { passive: true });
 window.addEventListener('blur', () => closeTileMenu());
 
 function disposeConnection(feed) {
+  if (presentation && feed.state === 'live' && feed.video.readyState >= 2)
+    rememberFrame(feed, feed.video, feed.video.videoWidth, feed.video.videoHeight, true);
   if (feed.cancel) feed.cancel.abort();
   if (feed.pc) feed.pc.close();
   feed.pc = null;
@@ -356,7 +360,7 @@ async function pollCursor(feed) {
 
 function updateReceiverDelay(feed) {
   if (isStationViewer(feed) && feed.receiver && 'jitterBufferTarget' in feed.receiver) {
-    feed.receiver.jitterBufferTarget = feed.spec.control ? 25 : 50;
+    feed.receiver.jitterBufferTarget = feed.spec.control ? 0 : 35;
   }
 }
 
@@ -374,11 +378,15 @@ async function reportStats(feed) {
     const transport = report.get(pair?.localCandidateId)?.protocol;
     const previous = feed.stats;
     feed.stats = video;
-    const fps = previous?.id === video.id && previous.timestamp < video.timestamp
+    const sameSample = previous?.id === video.id && previous.timestamp < video.timestamp;
+    const fps = sameSample
       ? Math.max(0, Math.round((video.framesDecoded - previous.framesDecoded) * 1000 / (video.timestamp - previous.timestamp)))
       : video.framesPerSecond;
+    const emitted = sameSample ? video.jitterBufferEmittedCount - previous.jitterBufferEmittedCount : 0;
+    const bufferMs = emitted > 0 ? (video.jitterBufferDelay - previous.jitterBufferDelay) * 1000 / emitted : null;
     post({ kind: 'stats', id: feed.spec.id, transport, fps: Number.isFinite(fps) ? fps : null,
-      roundTripMs: Number.isFinite(pair?.currentRoundTripTime) ? Math.round(pair.currentRoundTripTime * 1000) : null });
+      roundTripMs: Number.isFinite(pair?.currentRoundTripTime) ? Math.round(pair.currentRoundTripTime * 1000) : null,
+      bufferMs: Number.isFinite(bufferMs) && bufferMs >= 0 ? Math.round(bufferMs) : null });
   } catch (_) {
     // A peer can close while WebView is collecting statistics.
   } finally {
@@ -400,7 +408,7 @@ function create(spec) {
   image.className = 'fallback-image';
   image.alt = '';
   image.hidden = true;
-  const snapshot = spec.focus ? null : document.createElement('canvas');
+  const snapshot = spec.focus && !presentation ? null : document.createElement('canvas');
   const snapshotLabel = snapshot && document.createElement('span');
   if (snapshot) {
     snapshot.width = snapshot.height = 0;
@@ -496,10 +504,22 @@ function create(spec) {
   let dragged = false;
   let moveTimer = 0;
   let lastMove = null;
+  let nextMoveAt = 0;
   function stopMove() {
     clearTimeout(moveTimer);
     moveTimer = 0;
     lastMove = null;
+    nextMoveAt = 0;
+  }
+  function flushMove() {
+    moveTimer = 0;
+    const position = lastMove;
+    lastMove = null;
+    if (position && !feed.closed && feed.spec.control && feed.spec.separateCursor &&
+        ['live', 'fallback'].includes(feed.state)) {
+      nextMoveAt = performance.now() + 16;
+      sendInput({ kind: 'move', ...position });
+    }
   }
   video.addEventListener('pointermove', event => {
     const position = feed.spec.separateCursor ? point(event) : null;
@@ -507,12 +527,10 @@ function create(spec) {
     drawCursor(feed);
     if (!position || event.buttons !== 0) return;
     lastMove = position;
-    if (!moveTimer) moveTimer = setTimeout(() => {
-      moveTimer = 0;
-      if (lastMove && !feed.closed && feed.spec.control && feed.spec.separateCursor &&
-          ['live', 'fallback'].includes(feed.state)) sendInput({ kind: 'move', ...lastMove });
-      lastMove = null;
-    }, 33);
+    if (moveTimer) return;
+    const wait = nextMoveAt - performance.now();
+    if (wait > 0) moveTimer = setTimeout(flushMove, wait);
+    else flushMove();
   });
   video.addEventListener('pointerleave', () => {
     stopMove();
@@ -552,6 +570,12 @@ function create(spec) {
     sendInput({ kind: 'wheel', ...position, wheel });
   }, { passive: false });
   video.addEventListener('keydown', event => {
+    if (feed.spec.control && ['live', 'fallback'].includes(feed.state) &&
+        event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey && event.code === 'KeyV') {
+      event.preventDefault();
+      if (!event.repeat) post({ kind: 'paste', id: feed.spec.id });
+      return;
+    }
     if (!feed.spec.focus && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
       if (!event.repeat) post({ kind: event.key === 'Enter' ? 'open' : 'select', id: feed.spec.id });

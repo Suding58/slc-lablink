@@ -65,6 +65,8 @@ internal static partial class Installer
                 if (role == "student")
                     cleanupWarning = CombineCleanupWarnings(cleanupWarning,
                         RetireStandaloneStudent(App(root), detail => report(new(91, detail))));
+                else
+                    cleanupWarning = CombineCleanupWarnings(cleanupWarning, RefreshBundlePublication(report));
                 completed = true;
             }
             finally

@@ -14,10 +14,13 @@ public sealed class ScreenPublisher : IDisposable
     private volatile bool video;
     private volatile string? error;
     private volatile bool useGdiFallback;
+    private volatile bool useSoftwareFallback;
+    private volatile bool retryCapture;
     public string Mode { get; private set; } = "off";
     public bool CursorSeparated { get; private set; }
     public bool Active => process is { HasExited: false };
     public bool Video => Active && video;
+    public bool RetryCapture => retryCapture && !Active;
     public string? Error => error;
 
     public ScreenPublisher(string? path, string? certificateSha256 = null, bool gdiCapture = false)
@@ -36,8 +39,8 @@ public sealed class ScreenPublisher : IDisposable
         var (width, height, fps, bitrate, buffer, preset) = mode switch
         {
             "preview" => (320, 180, 4, "180k", "180k", "ultrafast"),
-            "focus" => (1920, 1080, 30, "4800k", "1600k", "veryfast"),
-            "focus-native" => (0, 0, 24, "7200k", "2400k", "ultrafast"),
+            "focus" => (1920, 1080, 30, "6000k", "1200k", "ultrafast"),
+            "focus-native" => (0, 0, 24, "8000k", "1600k", "ultrafast"),
             "broadcast" => (1920, 1080, 15, "2500k", "2500k", "ultrafast"),
             _ => throw new ArgumentOutOfRangeException(nameof(mode))
         };
@@ -60,15 +63,20 @@ public sealed class ScreenPublisher : IDisposable
         var rate = fps.ToString(CultureInfo.InvariantCulture);
         var drawCursor = separateCursor ? "0" : "1";
         var usesDuplication = window == 0 && !gdiCapture && !useGdiFallback;
+        var usesHardwareEncoder = usesDuplication && !useSoftwareFallback && mode is ("focus" or "focus-native");
         string[] source = usesDuplication
             ? ["-filter_complex", $"ddagrab=output_idx=0:framerate={fps}:draw_mouse={drawCursor},hwdownload,format=bgra,{scale}"]
             : ["-f", "gdigrab", "-draw_mouse", drawCursor, "-framerate", rate, "-i",
                 window == 0 ? "desktop" : $"hwnd={window.ToInt64()}", "-vf", scale];
+        string[] encoder = usesHardwareEncoder
+            ? ["-c:v", "h264_qsv", "-preset", "veryfast", "-async_depth", "1", "-look_ahead", "0",
+                "-profile:v", "baseline", "-pix_fmt", "nv12"]
+            : ["-c:v", "libx264", "-threads", "2", "-preset", preset, "-tune", "zerolatency",
+                "-profile:v", "baseline", "-pix_fmt", "yuv420p"];
         foreach (var argument in new[] {
             "-hide_banner", "-nostdin", "-loglevel", "error", "-progress", "pipe:1", "-stats_period", "0.5",
-            "-filter_complex_threads", "1", "-filter_threads", "1" }.Concat(source).Concat(new[] {
-            "-an", "-c:v", "libx264", "-threads", "2", "-preset", preset, "-tune", "zerolatency",
-            "-profile:v", "baseline", "-pix_fmt", "yuv420p", "-bf", "0", "-r", rate, "-g", rate,
+            "-filter_complex_threads", "1", "-filter_threads", "1" }.Concat(source).Concat(encoder).Concat(new[] {
+            "-an", "-bf", "0", "-r", rate, "-g", rate,
             "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", buffer, "-f", "whip", "-ts_buffer_size", "262144" })
             .Concat(relay is null ? new[] { "-authorization", ticket.Token } : [])
             .Append(target.AbsoluteUri))
@@ -76,10 +84,19 @@ public sealed class ScreenPublisher : IDisposable
         var instance = new Process { StartInfo = info };
         instance.ErrorDataReceived += (_, line) =>
         {
-            if (!ReferenceEquals(process, instance) || string.IsNullOrWhiteSpace(line.Data)) return;
-            if (usesDuplication && !video && DesktopDuplicationFailed(line.Data))
+            if (!ReferenceEquals(process, instance) || string.IsNullOrWhiteSpace(line.Data) || retryCapture) return;
+            if (usesHardwareEncoder && (line.Data.Contains("h264_qsv", StringComparison.OrdinalIgnoreCase) ||
+                line.Data.Contains("Failed to parse SPS/PPS", StringComparison.OrdinalIgnoreCase)))
+            {
+                useSoftwareFallback = true;
+                retryCapture = true;
+                error = "กำลังเปลี่ยนไปเข้ารหัสภาพด้วย CPU";
+                return;
+            }
+            if (usesDuplication && DesktopDuplicationFailed(line.Data))
             {
                 useGdiFallback = true;
+                retryCapture = true;
                 error = "กำลังเปลี่ยนวิธีจับภาพให้รองรับเดสก์ท็อปเครื่องนี้";
                 return;
             }
@@ -120,8 +137,6 @@ public sealed class ScreenPublisher : IDisposable
 
     private static bool DesktopDuplicationFailed(string line) =>
         line.Contains("ddagrab", StringComparison.OrdinalIgnoreCase) ||
-        line.Contains("dxgi", StringComparison.OrdinalIgnoreCase) ||
-        line.Contains("D3D11", StringComparison.OrdinalIgnoreCase) ||
         line.Contains("hwdownload", StringComparison.OrdinalIgnoreCase);
 
     public void Stop()
@@ -131,6 +146,7 @@ public sealed class ScreenPublisher : IDisposable
         Mode = "off";
         CursorSeparated = false;
         video = false;
+        retryCapture = false;
         error = null;
         job?.Dispose();
         job = null;

@@ -23,6 +23,7 @@ public partial class MainWindow
     private string[]? broadcastTargets;
     private int broadcastRevision;
     private bool managingBroadcast;
+    private bool broadcastControlsOpen;
     private bool ReceivesBroadcast(string device) => broadcast &&
         (broadcastTargets is null || broadcastTargets.Contains(device));
     private bool BroadcastLives => broadcast && (broadcastTargets is null && desks.Length == 0 ||
@@ -41,6 +42,11 @@ public partial class MainWindow
             }
             else
             {
+                // Stop capturing before the controls can appear in a shared desktop.
+                broadcastControlsOpen = true;
+                broadcastRevision++;
+                publisher?.Stop();
+                StopBroadcastFallback();
                 var (action, targets) = await BroadcastControls();
                 if (closing || credential != service.Token) return;
                 switch (action)
@@ -70,14 +76,23 @@ public partial class MainWindow
             }
             broadcastRevision++;
             UpdateBroadcastButton();
-            await Refresh();
+            if (!broadcastControlsOpen) await Refresh();
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or
             System.ComponentModel.Win32Exception or System.IO.IOException or InvalidOperationException)
         {
             if (!closing) ShowFeedback(error is OperationCanceledException ? "จับภาพไม่ทัน กรุณาลองอีกครั้ง" : Friendly(error));
         }
-        finally { managingBroadcast = false; }
+        finally
+        {
+            managingBroadcast = false;
+            if (broadcastControlsOpen)
+            {
+                broadcastControlsOpen = false;
+                broadcastRevision++;
+                if (!closing && credential == service.Token) await Refresh();
+            }
+        }
     }
 
     private void ResetBroadcast()

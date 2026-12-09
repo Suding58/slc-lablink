@@ -109,8 +109,18 @@ internal static class DesktopInput
                 break;
             case "key":
                 var key = (ushort)action.Key;
-                Send([new() { Type = 1, Data = new() { Key = new() { Code = key } } },
-                    new() { Type = 1, Data = new() { Key = new() { Code = key, Flags = 2 } } }]);
+                Send([Keyboard(key), Keyboard(key, up: true)]);
+                break;
+            case "paste":
+                try
+                {
+                    var data = new DataObject();
+                    data.SetText(action.ClipboardText!, TextDataFormat.UnicodeText);
+                    Clipboard.SetDataObject(data, copy: true, retryTimes: 4, retryDelay: 15);
+                    if (Send([Keyboard(0x11), Keyboard(0x56), Keyboard(0x56, up: true), Keyboard(0x11, up: true)]) is > 0 and < 4)
+                        Send([Keyboard(0x56, up: true), Keyboard(0x11, up: true)]);
+                }
+                catch (ExternalException error) { Program.Journal.Write("remote_clipboard_failed", error: error); }
                 break;
         }
     }
@@ -139,6 +149,9 @@ internal static class DesktopInput
 
     private static NativeInput Mouse(uint flags, int x = 0, int y = 0, uint data = 0) =>
         new() { Data = new() { Mouse = new() { Flags = flags, X = x, Y = y, Wheel = data } } };
+
+    private static NativeInput Keyboard(ushort key, bool up = false) =>
+        new() { Type = 1, Data = new() { Key = new() { Code = key, Flags = up ? 2u : 0u } } };
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeInput { public uint Type; public InputData Data; }

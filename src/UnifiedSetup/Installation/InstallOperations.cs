@@ -656,6 +656,21 @@ internal static partial class Installer
         PublishReleases();
     }
 
+    private static string? RefreshBundlePublication(Action<InstallProgress> report)
+    {
+        report(new(94, "กำลังเผยแพร่ชุดอัปเดตสำหรับเครื่องผู้ใช้ผ่าน LAN"));
+        try
+        {
+            PublishReleases();
+            return null;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or
+            System.Text.Json.JsonException)
+        {
+            return "ติดตั้งโปรแกรมแล้ว แต่เผยแพร่ชุดอัปเดต LAN ไม่สำเร็จ · " + error.Message;
+        }
+    }
+
     private static void PublishReleases()
     {
         RequireAdmin();
@@ -663,13 +678,15 @@ internal static partial class Installer
         using var publication = new FileStream(Path.Combine(Lab, "release-publication.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose);
         using var bundle = new EmbeddedApplications();
-        foreach (var role in new[] { "teacher", "student" })
+        foreach (var role in new[] { "student", "teacher" })
         {
             var directory = Directory.CreateDirectory(Path.Combine(Lab, "updates", role)).FullName;
             var manifestPath = Path.Combine(directory, "release.json");
             if (File.Exists(manifestPath))
             {
-                var current = System.Text.Json.JsonSerializer.Deserialize<LanRelease>(File.ReadAllText(manifestPath), Config.Json);
+                LanRelease? current = null;
+                try { current = System.Text.Json.JsonSerializer.Deserialize<LanRelease>(File.ReadAllText(manifestPath), Config.Json); }
+                catch (System.Text.Json.JsonException) { } // Rebuild a damaged manifest from this bundle.
                 if (current is not null && current.IsValid(role) && Version.Parse(current.Version) > BundleBuildVersion)
                     continue;
             }

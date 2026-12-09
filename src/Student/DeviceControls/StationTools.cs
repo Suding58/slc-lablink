@@ -210,7 +210,13 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
                 };
                 return new TaskReport(task.Id, false, launchDetail);
             }
-            var detail = error is InvalidOperationException ? error.Message : "Windows หรือการเชื่อมต่อไม่พร้อมสำหรับคำสั่งนี้";
+            var detail = error switch
+            {
+                InvalidOperationException => error.Message,
+                IOException when task.Kind == DeviceAction.ReceiveFile && (error.HResult & 0xffff) is 39 or 112 =>
+                    "พื้นที่ว่างในโฟลเดอร์ปลายทางไม่พอสำหรับรับไฟล์",
+                _ => "Windows หรือการเชื่อมต่อไม่พร้อมสำหรับคำสั่งนี้"
+            };
             return new TaskReport(task.Id, false, detail.Length > 180 ? detail[..180] : detail);
         }
     }
@@ -257,10 +263,12 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
 
     private async Task<string> Receive(DeviceTask task, CancellationToken stop)
     {
-        if (!ManagementLimits.ValidFilename(task.Text) || task.Value is not (> 0 and <= ManagementLimits.MaxFileBytes))
+        if (!ManagementLimits.ValidFilename(task.Text) || task.TransferBytes() is not > 0)
             throw new InvalidOperationException("ชื่อไฟล์หรือขนาดไฟล์ไม่ถูกต้อง");
         var target = task.Destination ?? new FileDestination(DeliveryRoot.Inbox);
         var folder = files.Resolve(target);
+        if (task.TransferBytes() > ManagementLimits.FreeTransferBytes(folder))
+            throw new InvalidOperationException("พื้นที่ว่างในโฟลเดอร์ปลายทางไม่พอสำหรับรับไฟล์");
         var temp = Path.Combine(folder, $".{task.Id:N}.part");
         var destination = Path.Combine(folder, task.Text!);
         try
@@ -294,9 +302,10 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
     private async Task DownloadFile(DeviceTask task, Stream output, CancellationToken stop)
     {
         using var transfer = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        transfer.CancelAfter(TimeSpan.FromSeconds(30));
+        var expected = task.TransferBytes() ?? throw new InvalidOperationException("ไม่พบขนาดไฟล์");
+        transfer.CancelAfter(task.Kind == DeviceAction.ReceiveFile ? ManagementLimits.TransferTimeout(expected) : TimeSpan.FromSeconds(30));
         await api.Download($"api/station/tools/files/{task.Id:D}", output, transfer.Token);
-        if (output.Length != task.Value) throw new InvalidOperationException("ได้รับไฟล์ไม่ครบ");
+        if (output.Length != expected) throw new InvalidOperationException("ได้รับไฟล์ไม่ครบ");
     }
 
     public void Dispose() => Dispose(clearWebPolicy: true);

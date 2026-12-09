@@ -501,7 +501,8 @@ internal sealed class StudentWindow : Form
                         StationTools.CanUpdate && api.Origin.Scheme == "https" &&
                             config.CertificateSha256 is { } pin && TlsPin.Valid(pin)), DetectedWakeMac: detectedWakeMac,
                     DesktopUnavailable: !desktopAvailable, DesktopActions: true, PowerBlock: powerBlock,
-                    WindowsSessionInstance: desktopAvailable && windowsSessionAvailable ? windowsSessionInstance : null),
+                    WindowsSessionInstance: desktopAvailable && windowsSessionAvailable ? windowsSessionInstance : null,
+                    ClipboardTools: true, LargeFileTransfers: true, ExtendedFileTransfers: true),
                 lifetime.Token);
             if (ending) return;
             responseMilliseconds = (int)Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -676,7 +677,8 @@ internal sealed class StudentWindow : Form
             var controlling = control && (publisher.Video || sendingFallback);
             UpdateMonitoringNotice(controlling ? "ผู้ดูแลกำลังควบคุมเครื่อง" :
                 publisher.Video || sendingFallback ? "กำลังส่งภาพหน้าจอ" : "กำลังเชื่อมต่อการแชร์จอ", controlling);
-            if ((publisher.Mode != state.Capture || !publisher.Active) && DateTimeOffset.UtcNow >= nextCapture)
+            if ((publisher.Mode != state.Capture || !publisher.Active) &&
+                (publisher.RetryCapture || DateTimeOffset.UtcNow >= nextCapture))
             {
                 nextCapture = DateTimeOffset.UtcNow.AddSeconds(3);
                 try
@@ -1089,7 +1091,7 @@ internal sealed class BroadcastWindow : Form
                 await web.EnsureCoreWebView2Async(environment);
                 if (IsDisposed) return;
                 web.CoreWebView2.ProcessFailed += (_, _) => ShowPlaybackError("ภาพจากผู้ดูแลขัดข้อง");
-                bridge = new PlayerBridge(web.CoreWebView2, origin, certificateSha256, expanded: true);
+                bridge = new PlayerBridge(web.CoreWebView2, origin, certificateSha256, expanded: true, presentation: true);
                 bridge.MessageReceived += message =>
                 {
                     if (requestedSnapshot is null && message is { Id: "teacher", Kind: "state", State: "live" or "fallback" })
@@ -1118,7 +1120,6 @@ internal sealed class BroadcastWindow : Form
         if (requestedSnapshot == id) return;
         requestedSnapshot = id;
         latest = null;
-        if (id is not null) bridge?.SetFeeds([]);
     }
 
     public void ShowSnapshot(Guid id, Stream stream)
@@ -1133,6 +1134,7 @@ internal sealed class BroadcastWindow : Form
         playbackError.Visible = false;
         stillImage.Visible = true;
         stillImage.BringToFront();
+        bridge?.SetFeeds([]);
     }
 
     private void ClearSnapshot()

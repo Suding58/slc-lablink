@@ -265,6 +265,8 @@ teacher.MapGet("/tools/policy/{device}", (string device, Management tools) => to
 teacher.MapPost("/tools/files", (HttpContext context, Management tools) => tools.Upload(context));
 teacher.MapPost("/tools/wallpaper", (HttpContext context, Management tools) => tools.UploadWallpaper(context));
 teacher.MapGet("/tools/recent", (Management tools) => tools.Recent());
+teacher.MapGet("/tools/update-release", () => LanReleases.Current("student") is { } release
+    ? Results.Ok(release) : Results.NotFound());
 teacher.MapGet("/tools/web-status", (Management tools) => tools.WebStatuses());
 teacher.MapGet("/tools/policy-status", (Management tools) => tools.PolicyStatuses());
 teacher.MapGet("/tools/inventory/{device}", (string device, Management tools) => tools.Inventory(device));
@@ -316,11 +318,21 @@ teacher.MapPost("/input/{device}", async (string device, InputAction input, Clai
 {
     if (!room.CanControl(Credential(principal), device)) return Results.Forbid();
     if (!input.Valid() || (input.Kind is "drag" or "wheel") && !room.SupportsExtendedInput(device) ||
-        input.Kind == "move" && !room.SupportsSeparateCursor(device))
+        input.Kind == "move" && !room.SupportsSeparateCursor(device) ||
+        input.Kind == "paste" && !room.SupportsClipboard(device))
         return Results.BadRequest();
     if (pairings.Credential(device) is not { } binding) return Results.Conflict();
     await hub.Clients.Group(StationsHub.Group(device, binding)).SendAsync("input", input, stop);
     return Results.NoContent();
+});
+teacher.MapPost("/input-files", (HttpContext context, Room room, Management tools) =>
+{
+    var devices = context.Request.Query["device"];
+    if (devices.Count != 1 || devices[0] is not { } device ||
+        !room.CanControl(Credential(context.User), device))
+        return Task.FromResult(Results.Forbid());
+    var credential = Credential(context.User);
+    return tools.UploadFromClipboard(context, () => room.CanControl(credential, device));
 });
 teacher.MapPost("/notice/{device}", async (string device, Notice notice, Room room, IHubContext<StationsHub> hub, CancellationToken stop) =>
 {
@@ -372,7 +384,8 @@ station.MapPost("/tools/inventory", (StationInventory inventory, ClaimsPrincipal
     tools.SetInventory(Identity(principal), inventory) ? Results.NoContent() : Results.BadRequest());
 station.MapPost("/tools/report", (TaskReport report, ClaimsPrincipal principal, Management tools) =>
     tools.Report(Identity(principal), report) ? Results.NoContent() : Results.BadRequest());
-station.MapGet("/tools/files/{id:guid}", (Guid id, ClaimsPrincipal principal, Management tools) => tools.File(Identity(principal), id));
+station.MapGet("/tools/files/{id:guid}", (Guid id, HttpContext context, Management tools) =>
+    tools.File(Identity(context.User), id, context.Response));
 station.MapPost("/tools/audio", (AudioFrame frame, ClaimsPrincipal principal, Management tools) =>
     tools.WriteAudio(Identity(principal), frame) ? Results.NoContent() : Results.Conflict());
 station.MapPost("/pulse", (StudentPulse pulse, HttpContext context, Room room, ActivityStore store, ScreenNoticeStore notices, RoomWorkflow workflow) =>

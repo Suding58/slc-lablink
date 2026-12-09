@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -9,6 +9,7 @@ import { setTimeout as pause } from 'node:timers/promises';
 const [serverExe, mediaExe, ffmpegExe, playwright] = process.argv.slice(2).map(x => resolve(x));
 if (!playwright) throw new Error('Usage: node tests/smoke.mjs <server.exe> <mediamtx.exe> <ffmpeg.exe> <playwright-core directory>');
 const withDesktop = process.argv.includes('--desktop');
+const withHardware = process.argv.includes('--hardware');
 const { chromium } = await import(pathToFileURL(resolve(playwright, 'index.mjs')));
 await mkdir('test-work', { recursive: true });
 const lab = await mkdtemp(resolve('test-work', 'lab-'));
@@ -54,10 +55,14 @@ function publish(ticket, source, rate) {
     ? ['-filter_complex_threads', '1', '-filter_complex',
       'ddagrab=output_idx=0:framerate=5,hwdownload,format=bgra,scale=320:180:force_divisible_by=2']
     : ['-re', '-f', 'lavfi', '-i', source + '=size=320x180:rate=' + rate];
+  const encoder = withHardware
+    ? ['-c:v', 'h264_qsv', '-preset', 'veryfast', '-async_depth', '1', '-look_ahead', '0',
+      '-profile:v', 'baseline', '-pix_fmt', 'nv12', '-b:v', '600k', '-maxrate', '600k', '-bufsize', '120k']
+    : ['-c:v', 'libx264', '-threads', '2', '-pix_fmt', 'yuv420p', '-profile:v', 'baseline',
+      '-preset', 'ultrafast', '-tune', 'zerolatency'];
   return start(ffmpegExe, [
     '-hide_banner', '-loglevel', 'error', ...input,
-    '-an', '-c:v', 'libx264', '-threads', '2', '-pix_fmt', 'yuv420p', '-profile:v', 'baseline',
-    '-preset', 'ultrafast', '-tune', 'zerolatency', '-bf', '0', '-g', String(rate),
+    '-an', ...encoder, '-bf', '0', '-r', String(rate), '-g', String(rate),
     '-f', 'whip', '-tls_verify', '1', '-authorization', ticket.token, origin + '/media/' + ticket.path + '/whip'
   ], {}, ticket.path);
 }
@@ -249,12 +254,42 @@ try {
   assert.equal(nativeView.control, false);
   assert.equal((await pulse(devices[1], null, true)).capture, 'preview');
   await input('pc01', wheel, 403);
+  const pasteText = { kind: 'paste', clipboardText: 'ทดสอบวางคลิปบอร์ด' };
+  const sendCopiedFile = (token, desk, body = Buffer.from('sample')) =>
+    fetch(origin + '/api/teacher/input-files?device=' + desk + '&name=copy-test.txt', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/octet-stream' }, body
+  });
+  await input('pc01', pasteText, 403);
+  assert.equal((await sendCopiedFile(owner, 'pc01')).status, 403);
   await plan();
   assert.equal((await pulse(devices[0], second.id, true)).control, true);
   await input('pc02', wheel, 403);
   await input('pc01', wheel, 204);
   await input('pc01', drag, 204);
   await input('pc01', { ...drag, endX: 1.1 }, 400);
+  await input('pc01', pasteText, 400);
+  await api('/api/station/pulse', { token: devices[0], body: {
+    sessionId: second.id, video: true, extendedViewer: true, clipboardTools: true, largeFileTransfers: true, management: true
+  } });
+  await input('pc02', pasteText, 403);
+  await input('pc01', { ...pasteText, clipboardText: 'a'.repeat(8193) }, 400);
+  await input('pc01', pasteText, 204);
+  assert.equal((await sendCopiedFile(devices[0], 'pc01')).status, 403);
+  assert.equal((await sendCopiedFile(owner, 'pc02')).status, 403);
+  const clipboardFile = Buffer.alloc(32 * 1024 * 1024, 'clipboard file fixture');
+  assert.equal((await sendCopiedFile(owner, 'pc01', clipboardFile)).status, 200);
+  const [clipboardTask] = (await api('/api/station/tools', { token: devices[0] })).tasks;
+  assert.equal(clipboardTask.value, clipboardFile.length);
+  const clipboardDownload = await fetch(origin + '/api/station/tools/files/' + clipboardTask.id, {
+    headers: { Authorization: 'Bearer ' + devices[0] }
+  });
+  assert.equal(clipboardDownload.status, 200);
+  const clipboardDigest = createHash('sha256');
+  for await (const part of clipboardDownload.body) clipboardDigest.update(part);
+  assert.equal(clipboardDigest.digest('hex'), createHash('sha256').update(clipboardFile).digest('hex'));
+  await api('/api/station/tools/report', { token: devices[0], status: 204,
+    body: { id: clipboardTask.id, success: true, message: 'copied file verified' } });
+  console.log('PASS clipboard text and 32 MiB file transfer are restricted to the actively controlled station');
   await pause(4250);
   assert.equal((await api('/api/teacher/desks', { token: owner })).find(desk => desk.id === 'pc01').online, true);
   await input('pc01', wheel, 403);
@@ -285,7 +320,7 @@ try {
       ticket(devices[0], 'desk-pc01', 'publish'),
       ticket(devices[1], 'desk-pc02', 'publish')
     ]);
-    publish(published[0], 'testsrc2', 15);
+    const teacherPublisher = publish(published[0], 'testsrc2', 15);
     publish(published[1], withDesktop ? 'desktop' : 'smptebars', 5);
     publish(published[2], 'testsrc2', 5);
     browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -317,11 +352,12 @@ try {
       throw error;
     });
     console.log('PASS WebRTC on Windows loopback: one teacher to two readers, two desks to one teacher concurrently');
-    const broadcastReaders = async () => {
+    const broadcastSessions = async state => {
       const response = await fetch('http://127.0.0.1:19197/v3/webrtcsessions/list', { signal: AbortSignal.timeout(2000) });
       assert.equal(response.status, 200, 'MediaMTX test API');
-      return ((await response.json()).items ?? []).filter(session => session.path === 'teacher' && session.state === 'read');
+      return ((await response.json()).items ?? []).filter(session => session.path === 'teacher' && session.state === state);
     };
+    const broadcastReaders = () => broadcastSessions('read');
     await waitFor(async () => (await broadcastReaders()).length === 2, 'Expected both broadcast receivers');
     const remainingTime = await viewers[2].locator('video').evaluate(video => video.currentTime);
     const selectiveFreeze = await snapshot();
@@ -335,8 +371,41 @@ try {
     await waitFor(async () => (await broadcastReaders()).length === 1, 'Removed station kept its WebRTC session');
     await viewers[2].waitForFunction(time => document.querySelector('video').currentTime > time + 0.4, remainingTime);
     console.log('PASS partial stop disconnects the removed WebRTC receiver and leaves the other stream running');
+    await Promise.all(viewers.slice(1).map(page => page.close()));
+    const presentation = await browser.newPage();
+    await presentation.goto(origin + '/player.html?presentation=1');
+    assert.equal(await presentation.locator('#empty').isVisible(), false);
+    await presentation.evaluate(feed => window.classroomFeeds([{
+      ...feed, id: 'teacher', label: 'Teacher', focus: true
+    }], true), await ticket(devices[1], 'teacher', 'read'));
+    await presentation.waitForFunction(() => document.querySelector('#focus .tile')?.dataset.state === 'live' &&
+      document.querySelector('#focus canvas')?.width > 0);
+    const [currentPublisher] = await broadcastSessions('publish');
+    teacherPublisher.kill();
+    const retired = await fetch(origin + '/media/teacher/whip/' + currentPublisher.id, {
+      method: 'DELETE', headers: { Authorization: 'Bearer ' + published[0].token }
+    });
+    assert.ok([200, 204, 404].includes(retired.status));
+    await presentation.waitForFunction(() => {
+      const tile = document.querySelector('#focus .tile');
+      return tile.dataset.state === 'cached' && !tile.querySelector('canvas').hidden;
+    });
+    assert.equal(await presentation.locator('#focus .state').isVisible(), false);
+    const cached = await presentation.locator('#focus canvas').evaluate(canvas => canvas.toDataURL());
+    await pause(650);
+    assert.equal(await presentation.locator('#focus canvas').evaluate(canvas => canvas.toDataURL()), cached);
+    await waitFor(async () => (await broadcastSessions('publish')).length === 0, 'Old publisher still open', 30000);
+    publish(await ticket(owner, 'teacher', 'publish'), 'testsrc2', 15);
+    await waitFor(async () => (await broadcastSessions('publish')).length === 1, 'Restarted publisher is not ready');
+    await presentation.evaluate(feed => window.classroomFeeds([{
+      ...feed, id: 'teacher', label: 'Teacher', focus: true
+    }], true), await ticket(devices[1], 'teacher', 'read'));
+    await presentation.waitForFunction(() => document.querySelector('#focus .tile')?.dataset.state === 'live');
+    assert.equal(await presentation.locator('#focus canvas').isVisible(), false);
+    await presentation.close();
+    console.log('PASS a paused teacher publish keeps the last frame and quietly resumes on a fresh frame');
     const expanded = viewers[0];
-    const overview = { ...incoming[0], id: incoming[0].path, label: 'PC01' };
+    const overview = { ...await ticket(owner, 'desk-pc01', 'read'), id: incoming[0].path, label: 'PC01' };
     const overviewTile = expanded.locator('#grid .tile').first();
     await expanded.evaluate(feed => window.classroomFeeds([{ ...feed, paused: true }]), overview);
     await expanded.waitForFunction(() => {
@@ -368,7 +437,7 @@ try {
     assert.equal(await overviewTile.getAttribute('data-state'), 'offline');
     assert.equal(await overviewTile.locator('.snapshot').evaluate(canvas => canvas.width), 0);
     console.log('PASS overview keeps previews on pause and clears them on protected desktop or when offline');
-    const focused = { ...incoming[0], id: incoming[0].path, label: 'PC01', focus: true };
+    const focused = { ...overview, ...await ticket(owner, 'desk-pc01', 'read'), focus: true };
     await expanded.setViewportSize({ width: 240, height: 140 });
     await expanded.evaluate(feed => window.classroomFeeds([feed], true, false), focused);
     await expanded.waitForFunction(() => {
@@ -383,6 +452,25 @@ try {
         video.parentElement.scrollHeight > 140;
     });
     console.log('PASS expanded viewer fits the window and scrolls a larger stream at actual pixels');
+    await expanded.evaluate(feed => {
+      window.playerMessages = [];
+      window.chrome ??= {};
+      window.chrome.webview = { postMessage: message => window.playerMessages.push(message) };
+      window.classroomFeeds([{ ...feed, control: true, separateCursor: true }], true, false);
+    }, focused);
+    const firstMove = await expanded.locator('#focus video').evaluate(video => {
+      const bounds = video.getBoundingClientRect();
+      video.dispatchEvent(new PointerEvent('pointermove', {
+        clientX: bounds.left + bounds.width / 2, clientY: bounds.top + bounds.height / 2
+      }));
+      return window.playerMessages.find(message => message.kind === 'input')?.input;
+    });
+    assert.equal(firstMove?.kind, 'move', 'Remote hover should send the first move immediately');
+    await expanded.locator('#focus video').dispatchEvent('keydown', { code: 'KeyV', key: 'v', ctrlKey: true });
+    assert.equal(await expanded.evaluate(() => window.playerMessages.some(message => message.kind === 'paste')), true);
+    await expanded.waitForFunction(() => window.playerMessages.some(message =>
+      message.kind === 'stats' && Number.isFinite(message.bufferMs) && message.bufferMs >= 0));
+    console.log('PASS control sends the first pointer move immediately and reports actual video buffer delay');
     if (withDesktop) console.log('PASS physical Windows desktop capture decoded by the teacher player on loopback');
   } finally { clearInterval(refresh); }
 } catch (error) {

@@ -18,12 +18,12 @@ public partial class MainWindow
 
     private async Task UpdateBroadcastFallback(ClassroomApi service, string credential)
     {
-        if (!BroadcastLives || broadcastFallbackUnsupported) return;
+        if (!BroadcastLives || broadcastControlsOpen || broadcastFallbackUnsupported) return;
         try
         {
             var requested = await service.Get<bool>("api/teacher/broadcast-fallback", lifetime.Token);
             if (closing || !BroadcastLives || credential != service.Token) return;
-            if (!requested) { StopBroadcastFallback(); return; }
+            if (!requested || broadcastControlsOpen) { StopBroadcastFallback(); return; }
             if (broadcastFallback is not null) return;
             var worker = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             broadcastFallback = worker;

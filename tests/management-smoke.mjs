@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
+import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -98,9 +99,15 @@ try {
     sha256: createHash('sha256').update(packageBytes).digest('hex')
   }));
   const update = { devices: ['pc01', 'pc02'], kind: 13 };
+  await tap('update-release', { token: one, code: 403 });
+  const published = await (await tap('update-release')).json();
+  assert.equal(published.version, '1.6.72');
+  assert.equal(published.displayVersion, '1.0.2');
   await tap('action', { token: one, body: update, code: 403 });
   await tap('action', { body: { ...update, text: '1.2.3' }, code: 400 });
-  await tap('action', { body: update });
+  await tap('action', { body: { ...update, expectedUpdateBuild: '1.6.73' }, code: 409 });
+  assert.deepEqual((await (await desk(one)).json()).tasks, []);
+  await tap('action', { body: { ...update, expectedUpdateBuild: published.version } });
   await tap('action', { body: { devices: ['pc01'], kind: 13 } });
   assert.deepEqual((await (await desk(two)).json()).tasks, []);
   const queuedUpdate = (await (await desk(one)).json()).tasks;
@@ -112,9 +119,9 @@ try {
   await desk(one, '/report', { body: { id: queuedUpdate[0].id, success: true, message: 'installed v1.0.2' }, code: 204 });
   await buildPulse(one, 'PC07', studentVersion('1.0.2', '1.6.72'));
   const updated = (await (await tap('recent')).json()).filter(item => item.action === 'UpdateProgram');
-  assert.ok(updated.some(item => item.device === 'pc02' && item.status === 'done' && item.detail.includes('1.0.2')));
+  assert.ok(updated.some(item => item.device === 'pc02' && item.status === 'done' && item.detail.includes('1.6.72')));
   assert.ok(updated.some(item => item.device === 'pc01' && item.status === 'done' && item.id === queuedUpdate[0].id));
-  console.log('PASS chosen station names, reported versions, administrator-only LAN updates, scoped receipts and duplicate prevention');
+  console.log('PASS LAN release lookup, stale selection rejection, scoped receipts and duplicate prevention');
   await writeFile(join(publication, '1.6.73.zip'), packageBytes);
   await writeFile(join(publication, 'release.json'), JSON.stringify({
     role: 'student', version: '1.6.73', displayVersion: '1.0.2', bytes: packageBytes.length,
@@ -375,6 +382,61 @@ try {
   assert.deepEqual(received, file);
   await desk(one, '/report', { code: 204, body: { id: delivery.id, success: true, message: 'file verified' } });
   await desk(one, '/files/' + delivery.id, { code: 404 });
+
+  const extended = process.argv.includes('--extended-transfer');
+  const pingLargeStation = () => call('/api/station/pulse', { token: one, body: {
+    video: false, management: true, wallpaperTools: true, largeFileTransfers: true, extendedFileTransfers: true
+  } });
+  const pingLimitedStation = () => extended
+    ? call('/api/station/pulse', { token: two, body: { video: false, management: true, largeFileTransfers: true } })
+    : ping(two);
+  await pingLargeStation();
+  await pingLimitedStation();
+  const rejectedSize = await new Promise((resolve, reject) => {
+    const pending = request(origin + '/api/teacher/tools/files?name=too-large.bin&device=pc01', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + teacher, 'Content-Length': String(1024 ** 5) },
+      signal: AbortSignal.timeout(6000)
+    }, response => { response.resume(); resolve(response.statusCode); });
+    pending.on('error', reject);
+    pending.end();
+  });
+  assert.equal(rejectedSize, 507, 'Server should reject files larger than available disk space before reading them');
+  const mib = 1024 * 1024;
+  const largeSize = (extended ? 2112 : process.argv.includes('--full-transfer') ? 1024 : 64) * mib;
+  const block = Buffer.alloc(mib, 'large test fixture');
+  const sentHash = createHash('sha256');
+  async function* uploadBlocks() {
+    for (let offset = 0; offset < largeSize; offset += block.length) {
+      sentHash.update(block);
+      yield block;
+    }
+  }
+  const uploading = fetch(origin + '/api/teacher/tools/files?name=large.bin&device=pc01&device=pc02', {
+    method: 'POST', duplex: 'half', headers: { Authorization: 'Bearer ' + teacher, 'Content-Length': String(largeSize) },
+    body: uploadBlocks(), signal: AbortSignal.timeout(180000)
+  });
+  const heartbeat = setInterval(() => { void Promise.all([pingLargeStation(), pingLimitedStation()]).catch(() => {}); }, 2000);
+  const posted = await uploading.finally(() => clearInterval(heartbeat));
+  assert.equal(posted.status, 200);
+  const [largeTask] = (await (await desk(one)).json()).tasks;
+  assert.ok(largeTask, JSON.stringify((await (await tap('recent')).json()).slice(0, 2)));
+  assert.equal(largeTask.fileBytes ?? largeTask.value, largeSize);
+  assert.deepEqual((await (await desk(two)).json()).tasks, []);
+  await desk(two, '/files/' + largeTask.id, { code: 404 });
+  assert.ok((await (await tap('recent')).json()).some(item => item.action === 'ReceiveFile' && item.device === 'pc02' &&
+    item.status === 'failed' && item.detail.includes(extended ? '1 GiB' : '10 MiB')));
+  const largeDownload = await fetch(origin + '/api/station/tools/files/' + largeTask.id, {
+    headers: { Authorization: 'Bearer ' + one }, signal: AbortSignal.timeout(180000)
+  });
+  assert.equal(largeDownload.status, 200);
+  assert.equal(Number(largeDownload.headers.get('content-length')), largeSize);
+  const receivedHash = createHash('sha256');
+  for await (const part of largeDownload.body) receivedHash.update(part);
+  assert.equal(receivedHash.digest('hex'), sentHash.digest('hex'));
+  await desk(one, '/report', { code: 204, body: { id: largeTask.id, success: true, message: 'large file verified' } });
+  await desk(one, '/files/' + largeTask.id, { code: 404 });
+  await Promise.all([pingLargeStation(), ping(two)]);
+  console.log('PASS streamed ' + largeSize / mib + ' MiB with matching SHA-256 and excluded the older station');
 
   const picture = Buffer.from('89504e470d0a1a0a', 'hex');
   await tap('wallpaper?name=wallpaper.png&device=pc01', { raw: picture, token: one, code: 403 });

@@ -217,7 +217,10 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
                     Version: version, WakeMac: wakeMac, DetectedWakeMac: WakeOnLan.NormalizeMac(station?.Pulse.DetectedWakeMac),
                     DesktopUnavailable: desktopUnavailable, DesktopActions: online && station!.Pulse.DesktopActions,
                     PowerBlock: station?.Pulse.PowerBlock ?? PowerBlockReason.None,
-                    WindowsSessionTools: online && SessionInstance(station!.Pulse) is not null);
+                    WindowsSessionTools: online && SessionInstance(station!.Pulse) is not null,
+                    ClipboardTools: online && station!.Pulse.ClipboardTools,
+                    LargeFileTransfers: online && station!.Pulse.LargeFileTransfers,
+                    ExtendedFileTransfers: online && station!.Pulse.ExtendedFileTransfers);
             }).ToArray();
         }
     }
@@ -253,6 +256,11 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
     public bool SupportsExtendedInput(string device)
     {
         lock (gate) return stations.TryGetValue(device, out var station) && station.Pulse.ExtendedViewer;
+    }
+
+    internal bool SupportsClipboard(string device)
+    {
+        lock (gate) return stations.TryGetValue(device, out var station) && station.Pulse.ClipboardTools;
     }
 
     internal bool SupportsSeparateCursor(string device)

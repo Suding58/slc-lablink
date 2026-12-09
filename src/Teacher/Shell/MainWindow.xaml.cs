@@ -191,7 +191,7 @@ public partial class MainWindow : Window
             var revision = viewerRevision;
             var currentBroadcast = broadcast;
             var currentFullScreen = currentBroadcast && broadcastFullScreen;
-            var currentLive = BroadcastLives;
+            var currentLive = BroadcastLives && !broadcastControlsOpen;
             var stills = broadcastSnapshots.Select(item => new BroadcastStill(item.Key, item.Value.Id)).ToArray();
             var snapshots = broadcastSnapshots.Values.DistinctBy(snapshot => snapshot.Id).ToArray();
             var shareRevision = broadcastRevision;
@@ -623,6 +623,7 @@ public partial class MainWindow : Window
         previous?.Close();
         screen.RequestChanged += ViewerChanged;
         screen.InputRequested += SendInput;
+        screen.PasteRequested += PasteFromClipboard;
         screen.Closed += (_, _) =>
         {
             if (!ReferenceEquals(viewer, screen)) return;

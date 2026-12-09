@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -9,12 +10,30 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace Classroom.Server;
 
-sealed class Management(School school, Room room)
+sealed class Management(School school, Room room) : IDisposable
 {
     private sealed record Work(DeviceTask Task, string Device, string Status, string Detail,
         DateTimeOffset Created, DateTimeOffset Deadline, Guid Batch, SharedFile? File = null,
         LanUpdateMode? UpdateMode = null, long UpdateOrder = 0, DateTimeOffset? Started = null, DateTimeOffset? Finished = null);
-    private sealed record SharedFile(byte[] Content);
+    private sealed class SharedFile(FileStream stream, long size)
+    {
+        private int references = 1;
+
+        public FileStream Stream => stream;
+        public long Length => size;
+        public FileStream OpenRead() => new(stream.Name, FileMode.Open, FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+        public void Retain() => Interlocked.Increment(ref references);
+
+        public void Release()
+        {
+            if (Interlocked.Decrement(ref references) != 0) return;
+            stream.Dispose();
+        }
+    }
+
+    private long unwrittenTransferBytes;
     private static readonly TimeSpan UpdateTimeout = TimeSpan.FromMinutes(8);
     private readonly Dictionary<Guid, Work> work = [];
     private readonly Dictionary<string, (StationInventory Value, DateTimeOffset Seen)> inventories = new(StringComparer.Ordinal);
@@ -197,7 +216,9 @@ sealed class Management(School school, Room room)
     public IResult Send(ActionRequest request)
     {
         if (!Targets(request.Devices) || !Valid(request) || (request.UpdateMode is { } mode &&
-            (request.Kind != DeviceAction.UpdateProgram || !Enum.IsDefined(mode)))) return Results.BadRequest();
+            (request.Kind != DeviceAction.UpdateProgram || !Enum.IsDefined(mode))) ||
+            (request.ExpectedUpdateBuild is { } expected &&
+                (request.Kind != DeviceAction.UpdateProgram || !LanRelease.IsThreePartVersion(expected)))) return Results.BadRequest();
         if (request.Kind == DeviceAction.Wake)
         {
             var pending = new List<(Guid Id, Device Device, string? Address)>();
@@ -221,7 +242,8 @@ sealed class Management(School school, Room room)
             foreach (var (id, device, address) in pending) _ = CompleteWake(id, device, address);
             return Results.NoContent();
         }
-        return Queue(request.Devices, request.Kind, request.Text, request.Value, updateMode: request.UpdateMode);
+        return Queue(request.Devices, request.Kind, request.Text, request.Value, updateMode: request.UpdateMode,
+            expectedUpdateBuild: request.ExpectedUpdateBuild);
     }
 
     private async Task CompleteWake(Guid id, Device device, string? address)
@@ -249,9 +271,12 @@ sealed class Management(School school, Room room)
 
     public Task<IResult> Upload(HttpContext context) => Upload(context, DeviceAction.ReceiveFile);
 
+    public Task<IResult> UploadFromClipboard(HttpContext context, Func<bool> stillControlling) =>
+        Upload(context, DeviceAction.ReceiveFile, stillControlling);
+
     public Task<IResult> UploadWallpaper(HttpContext context) => Upload(context, DeviceAction.SetWallpaper);
 
-    private async Task<IResult> Upload(HttpContext context, DeviceAction kind)
+    private async Task<IResult> Upload(HttpContext context, DeviceAction kind, Func<bool>? stillControlling = null)
     {
         var name = context.Request.Query["name"].ToString();
         var devices = context.Request.Query["device"].Select(value => value ?? "").ToArray();
@@ -267,29 +292,78 @@ sealed class Management(School school, Room room)
         }
         if (!Targets(devices) || !ManagementLimits.ValidFilename(name) ||
             kind == DeviceAction.SetWallpaper && !ManagementLimits.ValidWallpaper(name) ||
-            context.Request.ContentLength is not (> 0 and <= ManagementLimits.MaxFileBytes))
+            context.Request.ContentLength is not > 0)
             return Results.BadRequest();
-        var size = (int)context.Request.ContentLength.Value;
+        var size = context.Request.ContentLength.Value;
+        if (kind != DeviceAction.ReceiveFile && size > ManagementLimits.MaxFileBytes) return Results.StatusCode(413);
         if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
-            limit.MaxRequestBodySize = ManagementLimits.MaxFileBytes;
-        var data = new byte[size];
-        await context.Request.Body.ReadExactlyAsync(data, context.RequestAborted);
-        return Queue(devices, kind, name, size, new SharedFile(data), destination);
+            limit.MaxRequestBodySize = size;
+        SharedFile? file = null;
+        long remaining = 0;
+        byte[]? buffer = null;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        timeout.CancelAfter(ManagementLimits.TransferTimeout(size));
+        try
+        {
+            var spool = Path.GetTempPath();
+            lock (gate)
+            {
+                Sweep();
+                if (size > ManagementLimits.FreeTransferBytes(spool) - Interlocked.Read(ref unwrittenTransferBytes))
+                    return Results.StatusCode(507);
+                Interlocked.Add(ref unwrittenTransferBytes, size);
+                remaining = size;
+            }
+            var path = Path.Combine(spool, $"slc-transfer-{Guid.NewGuid():N}.tmp");
+            var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read | FileShare.Delete,
+                1, FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.DeleteOnClose);
+            file = new SharedFile(stream, size);
+            buffer = ArrayPool<byte>.Shared.Rent(65536);
+            while (remaining > 0)
+            {
+                var chunk = buffer.AsMemory(0, (int)Math.Min(65536, remaining));
+                await context.Request.Body.ReadExactlyAsync(chunk, timeout.Token);
+                await file.Stream.WriteAsync(chunk, timeout.Token);
+                remaining -= chunk.Length;
+                Interlocked.Add(ref unwrittenTransferBytes, -chunk.Length);
+            }
+            await stream.FlushAsync(timeout.Token);
+            if (stillControlling is not null && !stillControlling()) return Results.Forbid();
+            return Queue(devices, kind, name, size <= ManagementLimits.PreviousTransferLimit ? (int)size : null,
+                file, destination);
+        }
+        catch (OperationCanceledException) when (!context.RequestAborted.IsCancellationRequested && timeout.IsCancellationRequested)
+        {
+            return Results.StatusCode(408);
+        }
+        catch (EndOfStreamException)
+        {
+            return Results.BadRequest();
+        }
+        catch (IOException) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            return Results.StatusCode(507);
+        }
+        finally
+        {
+            if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer);
+            Interlocked.Add(ref unwrittenTransferBytes, -remaining);
+            file?.Release();
+        }
     }
 
     private IResult Queue(string[] devices, DeviceAction kind, string? text, int? value, SharedFile? file = null,
-        FileDestination? destination = null, LanUpdateMode? updateMode = null)
+        FileDestination? destination = null, LanUpdateMode? updateMode = null, string? expectedUpdateBuild = null)
     {
         var online = room.Desks().Where(desk => desk.Online).ToDictionary(desk => desk.Id);
         var sessionAction = DeviceTask.ManagesWindowsSession(kind);
         var release = kind == DeviceAction.UpdateProgram ? LanReleases.Current("student") : null;
+        if (expectedUpdateBuild is not null && release?.Version != expectedUpdateBuild) return Results.Conflict();
         var batch = Guid.NewGuid();
         lock (gate)
         {
             Sweep();
-            if (work.Count + devices.Length > 600 || (file is not null && work.Values
-                .Select(item => item.File).Where(item => item is not null).Distinct()
-                .Sum(item => item!.Content.Length) + file.Content.Length > 40 * 1024 * 1024))
+            if (work.Count + devices.Length > 600)
                 return Results.StatusCode(429);
             foreach (var id in devices)
             {
@@ -309,6 +383,10 @@ sealed class Management(School school, Room room)
                     issue = "เครื่องยังไม่อยู่ที่หน้าใส่เลขประจำตัว";
                 if (issue is null && kind == DeviceAction.SetWallpaper && !desk!.WallpaperTools)
                     issue = $"อัปเดต {ProductIdentity.StudentDisplayName} เพื่อรองรับการเปลี่ยนพื้นหลัง";
+                if (issue is null && kind == DeviceAction.ReceiveFile && file is not null && !desk!.CanReceiveFile(file.Length))
+                    issue = file.Length > ManagementLimits.PreviousTransferLimit
+                        ? "อัปเดตโปรแกรมบนเครื่องผู้ใช้เพื่อรับไฟล์เกิน 1 GiB"
+                        : "อัปเดตโปรแกรมบนเครื่องผู้ใช้เพื่อรับไฟล์เกิน 10 MiB";
                 if (issue is null && kind == DeviceAction.SignOut && !desk!.SignOutTools)
                     issue = $"อัปเดต {ProductIdentity.StudentDisplayName} เพื่อรองรับคำสั่งออกจากระบบ";
                 if (issue is null && kind == DeviceAction.CloseOpenApps && !desk!.CloseOpenAppsTools)
@@ -327,7 +405,10 @@ sealed class Management(School school, Room room)
                         issue = "ติดตั้งรุ่นที่รองรับอัปเดตจากผู้ดูแลบนเครื่องนี้ก่อน";
                     else if (Version.Parse(installed.Build) >= Version.Parse(release.Version))
                     {
-                        Add(id, kind, null, null, null, "done", $"ติดตั้ง v{installed.Display} อยู่แล้ว", batch);
+                        var detail = installed.Build == release.Version
+                            ? $"ติดตั้ง v{installed.Display} (บิลด์ {installed.Build}) อยู่แล้ว"
+                            : $"เครื่องผู้ใช้ v{installed.Display} (บิลด์ {installed.Build}) ใหม่กว่าชุด LAN v{release.PublicVersion} (บิลด์ {release.Version})";
+                        Add(id, kind, null, null, null, "done", detail, batch);
                         continue;
                     }
                     else if (work.Values.Any(item => item.Device == id && item.Task.Kind == kind && item.Status is "queued" or "sent"))
@@ -367,10 +448,13 @@ sealed class Management(School school, Room room)
         if (work.Count >= 600 && work.Values.Where(item => item.Status is not ("queued" or "sent"))
             .MinBy(item => item.Created) is { } oldest) work.Remove(oldest.Task.Id);
         if (work.Count >= 600) return null;
-        var task = new DeviceTask(Guid.NewGuid(), kind, text, value, destination, windowsSession);
+        var task = new DeviceTask(Guid.NewGuid(), kind, text, value, destination, windowsSession,
+            FileBytes: file is { Length: > ManagementLimits.PreviousTransferLimit } ? file.Length : null);
         var now = DateTimeOffset.UtcNow;
         var deadline = updateMode is not null && status == "queued"
-            ? DateTimeOffset.MaxValue : now.AddSeconds(file is null ? 25 : 90);
+            ? DateTimeOffset.MaxValue : now + (kind == DeviceAction.ReceiveFile && file is not null
+                ? TimeSpan.FromMinutes(20) : TimeSpan.FromSeconds(file is null ? 25 : 90));
+        file?.Retain();
         work.Add(task.Id, new(task, device, status, detail, now, deadline, batch, file, updateMode,
             updateMode is null ? 0 : ++updateOrder));
         return task.Id;
@@ -392,7 +476,9 @@ sealed class Management(School school, Room room)
                 {
                     work[pending.Task.Id] = pending.UpdateMode is not null
                         ? pending with { Status = "sent", Started = now, Deadline = now + UpdateTimeout, Detail = "เครื่องกำลังดาวน์โหลดและติดตั้งอัปเดต" }
-                        : pending with { Status = "sent", Detail = "เครื่องรับคำสั่งแล้ว รอผล" };
+                        : pending with { Status = "sent", Detail = "เครื่องรับคำสั่งแล้ว รอผล",
+                            Deadline = pending.Task.Kind == DeviceAction.ReceiveFile && pending.File is { } transfer
+                                ? now + ManagementLimits.TransferTimeout(transfer.Length) : pending.Deadline };
                     tasks = [pending.Task];
                 }
             }
@@ -434,20 +520,30 @@ sealed class Management(School school, Room room)
             if (!work.TryGetValue(report.Id, out var item) || item.Device != device) return false;
             if (item.UpdateMode is not null && item.Started is null) return false;
             if (item.Status is "sent" or "expired")
+            {
                 work[report.Id] = item with { Status = report.Success ? "done" : "failed", Detail = report.Message,
                     File = null, Finished = item.UpdateMode is not null ? DateTimeOffset.UtcNow : null };
+                item.File?.Release();
+            }
             return true;
         }
     }
 
-    public IResult File(string device, Guid id)
+    public IResult File(string device, Guid id, HttpResponse response)
     {
         lock (gate)
         {
             Sweep();
-            return work.TryGetValue(id, out var item) && item.Device == device && item.Status == "sent" && item.File is { } file
-                ? Results.Bytes(file.Content, "application/octet-stream")
-                : Results.NotFound();
+            if (!work.TryGetValue(id, out var item) || item.Device != device || item.Status != "sent" || item.File is not { } file)
+                return Results.NotFound();
+            var reader = file.OpenRead();
+            file.Retain();
+            response.OnCompleted(() =>
+            {
+                file.Release();
+                return Task.CompletedTask;
+            });
+            return Results.File(reader, "application/octet-stream");
         }
     }
 
@@ -480,11 +576,23 @@ sealed class Management(School school, Room room)
                     work[item.Task.Id] = item with { Status = "expired", Finished = now, Detail = item.Status == "queued"
                         ? "เครื่องไม่ได้รับคำสั่งอัปเดตทันเวลา" : "หมดเวลารอผลการอัปเดตจากเครื่อง" };
             }
-            else if ((item.Finished ?? item.Created) < now.AddMinutes(-10)) work.Remove(item.Task.Id);
             else if (item.Deadline <= now && item.Status is "queued" or "sent")
+            {
                 work[item.Task.Id] = item with { Status = "expired", Detail = "หมดเวลารอผลจากเครื่อง", File = null };
+                item.File?.Release();
+            }
+            else if (item.File is null && (item.Finished ?? item.Created) < now.AddMinutes(-10)) work.Remove(item.Task.Id);
         }
         AdvanceUpdates(now);
+    }
+
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            foreach (var item in work.Values) item.File?.Release();
+            work.Clear();
+        }
     }
 
     private void AdvanceUpdates(DateTimeOffset now)

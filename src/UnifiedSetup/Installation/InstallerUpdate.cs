@@ -238,6 +238,8 @@ internal static partial class Installer
                 if (role == "student")
                     cleanupWarning = CombineCleanupWarnings(cleanupWarning,
                         RetireStandaloneStudent(App(root), detail => report(new(91, detail))));
+                else if (Version.Parse(release.Version) == BundleBuildVersion)
+                    cleanupWarning = CombineCleanupWarnings(cleanupWarning, RefreshBundlePublication(report));
             }
             finally
             {

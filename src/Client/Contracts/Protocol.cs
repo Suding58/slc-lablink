@@ -39,7 +39,8 @@ public sealed record StudentPulse(string? SessionId, bool Video, string? VideoEr
     bool AppPolicyReporting = false, string? AppPolicyRevision = null, bool CursorSeparated = false, int? OutputVolume = null, bool Workflow = false,
     bool CloseOpenAppsTools = false, StationVersion? Version = null, string? DetectedWakeMac = null,
     bool DesktopUnavailable = false, bool DesktopActions = false, PowerBlockReason PowerBlock = PowerBlockReason.None,
-    Guid? WindowsSessionInstance = null);
+    Guid? WindowsSessionInstance = null, bool ClipboardTools = false, bool LargeFileTransfers = false,
+    bool ExtendedFileTransfers = false);
 public sealed record StationVersion(string Display, string Build, bool RemoteUpdate = false)
 {
     public bool IsValid() => LanRelease.IsThreePartVersion(Display) && LanRelease.IsThreePartVersion(Build);
@@ -74,8 +75,12 @@ public sealed record Desk(string Id, string Name, bool Online, string? Student, 
     DateTimeOffset? LockExpires = null, DateTimeOffset? WebExpires = null, bool CloseOpenAppsTools = false,
     StationVersion? Version = null, string? WakeMac = null, string? DetectedWakeMac = null,
     bool DesktopUnavailable = false, bool DesktopActions = false, PowerBlockReason PowerBlock = PowerBlockReason.None,
-    bool WindowsSessionTools = false)
+    bool WindowsSessionTools = false, bool ClipboardTools = false, bool LargeFileTransfers = false,
+    bool ExtendedFileTransfers = false)
 {
+    public bool CanReceiveFile(long bytes) => ExtendedFileTransfers ||
+        bytes <= (LargeFileTransfers ? ManagementLimits.PreviousTransferLimit : ManagementLimits.MaxFileBytes);
+
     public string StudentLabel()
     {
         if (Student is null) return "ยังไม่ระบุผู้ใช้";
@@ -99,16 +104,19 @@ public sealed record ActivityReceipt(string[] Saved, string[] Rejected);
 public sealed record HistoryItem(string Id, string Device, string Type, string? Value, string? Student,
     DateTimeOffset Occurred, bool TeacherControl);
 public sealed record InputAction(string Kind, double X = 0, double Y = 0, int Key = 0,
-    double EndX = 0, double EndY = 0, int Wheel = 0)
+    double EndX = 0, double EndY = 0, int Wheel = 0, string? ClipboardText = null)
 {
-    public bool Valid() => Kind switch
+    public const int MaxClipboardLength = 8_192;
+
+    public bool Valid() => (Kind == "paste" || ClipboardText is null) && (Kind switch
     {
           "click" or "right" or "move" => Point(X, Y),
         "drag" => Point(X, Y) && Point(EndX, EndY),
         "wheel" => Point(X, Y) && Wheel is >= -8 and <= 8 and not 0,
         "key" => Key is >= 8 and <= 90 && Key is not (16 or 17 or 18 or 20 or 27),
+        "paste" => ClipboardText is { Length: > 0 and <= MaxClipboardLength } && !ClipboardText.Contains('\0'),
         _ => false
-    };
+    });
 
     private static bool Point(double x, double y) => x is >= 0 and <= 1 && y is >= 0 and <= 1;
 }
@@ -173,6 +181,7 @@ public static class Config
 
 public sealed class ClassroomApi : IDisposable
 {
+    private readonly TimeSpan requestTimeout;
     private readonly HttpClient http;
 
     public ClassroomApi(string origin, string? certificateSha256 = null, TimeSpan? timeout = null)
@@ -185,7 +194,8 @@ public sealed class ClassroomApi : IDisposable
         if (certificateSha256 is not null && (uri.Scheme != "https" || !TlsPin.Valid(certificateSha256)))
             throw new ArgumentException("The pilot certificate pin must be a SHA-256 fingerprint for an HTTPS origin.");
         var transport = TlsPin.Transport(uri, certificateSha256);
-        http = new HttpClient(transport) { BaseAddress = uri, Timeout = timeout ?? TimeSpan.FromSeconds(4) };
+        requestTimeout = timeout ?? TimeSpan.FromSeconds(4);
+        http = new HttpClient(transport) { BaseAddress = uri, Timeout = Timeout.InfiniteTimeSpan };
     }
 
     public Uri Origin => http.BaseAddress!;
@@ -210,9 +220,9 @@ public sealed class ClassroomApi : IDisposable
         using var response = await Send(HttpMethod.Post, path, body, stop);
     }
 
-    public async Task<T> Upload<T>(string path, Stream stream, CancellationToken stop = default)
+    public async Task<T> Upload<T>(string path, Stream stream, CancellationToken stop = default, TimeSpan? timeout = null)
     {
-        using var response = await SendContent(HttpMethod.Post, path, new StreamContent(stream), stop);
+        using var response = await SendContent(HttpMethod.Post, path, new StreamContent(stream), stop, timeout: timeout);
         return await response.Content.ReadFromJsonAsync<T>(cancellationToken: stop)
             ?? throw new InvalidDataException("Empty server response.");
     }
@@ -234,14 +244,16 @@ public sealed class ClassroomApi : IDisposable
         SendContent(method, path, body is null ? null : JsonContent.Create(body), stop);
 
     private async Task<HttpResponseMessage> SendContent(HttpMethod method, string path, HttpContent? content,
-        CancellationToken stop, bool stream = false)
+        CancellationToken stop, bool stream = false, TimeSpan? timeout = null)
     {
         using var request = new HttpRequestMessage(method, path);
         if (Token is { } token)
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Content = content;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        deadline.CancelAfter(timeout ?? requestTimeout);
         var response = await http.SendAsync(request,
-            stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, stop);
+            stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, deadline.Token);
         if (response.IsSuccessStatusCode) return response;
         var statusCode = response.StatusCode;
         response.Dispose();

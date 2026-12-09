@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
@@ -305,6 +306,29 @@ public partial class ManagementWindow : UserControl, IDisposable
     {
         var targets = Selected().OrderBy(desk => desk.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(desk => desk.Id).ToArray();
         if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องที่จะอัปเดตก่อน"; return; }
+        LanRelease release;
+        var updateButton = sender as Button;
+        if (updateButton is not null) updateButton.IsEnabled = false;
+        try
+        {
+            release = await api.Get<LanRelease>("api/teacher/tools/update-release", lifetime.Token);
+        }
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException or
+            System.Text.Json.JsonException)
+        {
+            if (active) Feedback.Text = error is HttpRequestException { StatusCode: HttpStatusCode.NotFound }
+                ? "ไม่พบชุดอัปเดต LAN · เปิดตัวติดตั้งบนเครื่องผู้ดูแลแล้วเผยแพร่ชุดอัปเดตจากไฟล์นี้"
+                : "ตรวจชุดอัปเดต LAN ไม่สำเร็จ กรุณาลองอีกครั้ง";
+            return;
+        }
+        finally { if (updateButton is not null) updateButton.IsEnabled = true; }
+        if (!active) return;
+        var administratorBuild = typeof(ManagementWindow).Assembly.GetName().Version!.ToString(3);
+        if (!release.IsValid("student") || Version.Parse(release.Version) < Version.Parse(administratorBuild))
+        {
+            Feedback.Text = $"ชุด LAN v{release.PublicVersion} บิลด์ {release.Version} เก่ากว่าเครื่องผู้ดูแล · เผยแพร่จากตัวติดตั้งรุ่นปัจจุบันก่อน";
+            return;
+        }
 
         const string title = "อัปเดตโปรแกรมผ่าน LAN";
         var theme = new DesktopTheme { Dark = OwnerWindow.RequestedThemeVariant == Avalonia.Styling.ThemeVariant.Dark };
@@ -320,6 +344,7 @@ public partial class ManagementWindow : UserControl, IDisposable
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = DesktopTheme.Box(theme.Surface, DesktopTheme.Column(12,
                 theme.Text(title, 22, bold: true),
+                theme.Text($"ชุดที่จะส่ง v{release.PublicVersion} · บิลด์ {release.Version}", 15, theme.Muted),
                 theme.Text($"เลือก {targets.Length} เครื่อง โปรแกรมบนเครื่องผู้ใช้จะเปิดใหม่หลังติดตั้ง"),
                 DesktopTheme.Column(3, sequential, theme.Text("รอผลของเครื่องก่อนหน้า แล้วส่งคิวตามลำดับรายชื่อ", 13, theme.Muted)),
                 DesktopTheme.Column(3, parallel, theme.Text("ให้เครื่องในชุดนี้ดาวน์โหลดและติดตั้งในเวลาเดียวกัน", 13, theme.Muted)),
@@ -330,7 +355,7 @@ public partial class ManagementWindow : UserControl, IDisposable
         confirm.Click += (_, _) => dialog.Close(true);
         if (!await dialog.ShowDialog<bool>(OwnerWindow) || !active) return;
         var mode = parallel.IsChecked == true ? LanUpdateMode.Parallel : LanUpdateMode.Sequential;
-        await Send(DeviceAction.UpdateProgram, targets, null, null, mode);
+        await Send(DeviceAction.UpdateProgram, targets, null, null, mode, release.Version);
     }
 
     private async Task SendPower(Desk[] targets, DeviceAction? action, int seconds)
@@ -436,13 +461,16 @@ public partial class ManagementWindow : UserControl, IDisposable
     }));
 
 
-    private async Task Send(DeviceAction kind, Desk[] targets, string? text, int? value, LanUpdateMode? updateMode = null)
+    private async Task Send(DeviceAction kind, Desk[] targets, string? text, int? value, LanUpdateMode? updateMode = null,
+        string? expectedUpdateBuild = null)
     {
         if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
         await Request(() => api.Post("api/teacher/tools/action",
-            new ActionRequest(targets.Select(desk => desk.Id).ToArray(), kind, text, value, UpdateMode: updateMode), lifetime.Token),
+            new ActionRequest(targets.Select(desk => desk.Id).ToArray(), kind, text, value,
+                UpdateMode: updateMode, ExpectedUpdateBuild: expectedUpdateBuild), lifetime.Token),
             updateMode == LanUpdateMode.Sequential ? "เพิ่มคิวอัปเดตทีละเครื่องแล้ว ดูผลรายเครื่องในตาราง" :
-                "ส่งคำสั่งแล้ว ดูผลรายเครื่องในตาราง");
+                "ส่งคำสั่งแล้ว ดูผลรายเครื่องในตาราง",
+            expectedUpdateBuild is null ? null : "ชุดอัปเดต LAN เปลี่ยนระหว่างยืนยัน กรุณาเปิดคำสั่งอัปเดตอีกครั้ง");
     }
 
     private async void OnSendFile(object sender, RoutedEventArgs e)
@@ -481,13 +509,18 @@ public partial class ManagementWindow : UserControl, IDisposable
         await Request(async () =>
         {
             await using var stream = await picker.OpenReadAsync();
-            if (!ManagementLimits.ValidFilename(picker.Name) || stream.Length is < 1 or > ManagementLimits.MaxFileBytes)
-                throw new IOException("ตรวจชื่อและขนาดไฟล์ รองรับไฟล์ที่มีข้อมูลและขนาดไม่เกิน 10 MB");
+            var isFile = endpoint == "files";
+            if (!stream.CanSeek || !ManagementLimits.ValidFilename(picker.Name) || stream.Length < 1)
+                throw new IOException("เลือกไฟล์ที่มีข้อมูล เปิดอ่านได้ และมีชื่อที่ Windows รองรับ");
+            if (!isFile && stream.Length > ManagementLimits.MaxFileBytes)
+                throw new IOException("รูปพื้นหลังต้องมีขนาดไม่เกิน 10 MiB");
+            if (isFile && targets.All(desk => desk.Online && !desk.CanReceiveFile(stream.Length)))
+                throw new IOException("อัปเดตโปรแกรมบนเครื่องผู้ใช้เพื่อรองรับไฟล์ขนาดนี้");
             var query = string.Join("&", targets.Select(desk => $"device={Uri.EscapeDataString(desk.Id)}"));
             if (target is not null)
                 query += $"&folder={target.Root}&subfolder={Uri.EscapeDataString(target.Subfolder ?? "")}";
             await api.Upload<bool>($"api/teacher/tools/{endpoint}?name={Uri.EscapeDataString(picker.Name)}&{query}",
-                stream, lifetime.Token);
+                stream, lifetime.Token, isFile ? ManagementLimits.TransferTimeout(stream.Length) : null);
         }, feedback);
     }
 
@@ -567,7 +600,7 @@ public partial class ManagementWindow : UserControl, IDisposable
         return dialog.ShowDialog<bool>(OwnerWindow);
     }
 
-    private async Task Request(Func<Task> request, string success)
+    private async Task Request(Func<Task> request, string success, string? conflictMessage = null)
     {
         try
         {
@@ -576,7 +609,16 @@ public partial class ManagementWindow : UserControl, IDisposable
             Feedback.Text = success;
             await ReadResults();
         }
-        catch (HttpRequestException) { if (active) Feedback.Text = "เซิร์ฟเวอร์ยังไม่พร้อมหรือปฏิเสธคำสั่ง"; }
+        catch (HttpRequestException error)
+        {
+            if (active) Feedback.Text = error.StatusCode switch
+            {
+                HttpStatusCode.InsufficientStorage => "พื้นที่สำหรับพักไฟล์บนเครื่องผู้ดูแลไม่พอ",
+                HttpStatusCode.TooManyRequests => "คิวคำสั่งเต็ม ลองอีกครั้งหลังคำสั่งก่อนหน้าเสร็จ",
+                HttpStatusCode.Conflict when conflictMessage is not null => conflictMessage,
+                _ => "เซิร์ฟเวอร์ยังไม่พร้อมหรือปฏิเสธคำสั่ง"
+            };
+        }
         catch (IOException error) { if (active) Feedback.Text = error.Message; }
         catch (OperationCanceledException) { if (active) Feedback.Text = "การส่งคำสั่งหมดเวลา"; }
         catch (UnauthorizedAccessException) { if (active) Feedback.Text = "เปิดไฟล์ที่เลือกไม่ได้"; }

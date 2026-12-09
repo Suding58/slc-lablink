@@ -67,21 +67,29 @@ public partial class ScreenWindow : Window
     private readonly TextBlock initialTitle = new();
     private readonly TextBlock initialDetail = new();
     private Button stopControl = null!;
+    private Button paste = null!;
+    private bool supportsClipboard;
+    private string? clipboardFeedback;
     private CoreWebView2? playerWeb;
     private string resolution = "";
     private string transport = "";
     private int? fps;
     private int? roundTripMs;
+    private int? bufferMs;
 
     public string DeviceId { get; }
     public bool IsStreaming => !closed && IsVisible && WindowState != WindowState.Minimized;
     public bool ControlRequested => ControlMode.IsChecked == true;
     public bool NativeResolution => ActualPixels.IsEnabled && Sizing.SelectedIndex == 1;
     internal bool CanSendInput { get; private set; }
+    internal bool CanPaste => CanSendInput && supportsClipboard;
+    private Desk? currentDesk;
+    internal bool CanReceiveFile(long bytes) => currentDesk?.CanReceiveFile(bytes) == true;
     internal int InputRevision { get; private set; }
 
     internal event Action? RequestChanged;
     internal event Action<ScreenWindow, InputAction>? InputRequested;
+    internal event Action<ScreenWindow>? PasteRequested;
 
     internal ScreenWindow(Desk desk, Uri origin, string? certificatePin, CoreWebView2Environment webEnvironment, DesktopTheme theme,
         ClassroomApi? audioApi = null, StationAudioPlayback? audio = null)
@@ -176,7 +184,14 @@ public partial class ScreenWindow : Window
         stopControl.Background = DesktopTheme.Paint(theme.Dark ? "#4D3823" : "#FFF0D9");
         stopControl.BorderBrush = DesktopTheme.Paint(theme.Warn);
         stopControl.Click += (_, _) => ViewOnly.IsChecked = true;
-        var actions = DesktopTheme.Row(7, stopControl, Sizing, fullScreenButton);
+        paste = theme.Action("วางจากเครื่องนี้", "clipboard");
+        paste.Content = DesktopTheme.Icon("clipboard", theme.Accent, 19);
+        paste.Width = 40;
+        paste.Padding = new Thickness(0);
+        AutomationProperties.SetName(paste, "วางจากเครื่องนี้");
+        paste.Click += (_, _) => PasteRequested?.Invoke(this);
+        ToolTip.SetTip(paste, "วางข้อความหรือส่งไฟล์ที่คัดลอก · Ctrl+V");
+        var actions = DesktopTheme.Row(7, paste, stopControl, Sizing, fullScreenButton);
         actions.HorizontalAlignment = HorizontalAlignment.Right;
         var heading = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
             RowDefinitions = new RowDefinitions("Auto,Auto"), ColumnSpacing = 9, RowSpacing = 6 };
@@ -249,6 +264,8 @@ public partial class ScreenWindow : Window
         var wasOnline = online;
         online = desk?.Online == true;
         supportsAudio = desk is { Online: true, Management: true };
+        supportsClipboard = desk is { Online: true, ClipboardTools: true };
+        currentDesk = desk;
         reportedVolume = desk?.OutputVolume;
         ReadVolumeLevel();
         stationLocked = desk is { AppliedLocks: not StationLocks.None };
@@ -320,6 +337,13 @@ public partial class ScreenWindow : Window
         ControlMode.IsEnabled = hasImage && !stationLocked;
         ToolTip.SetTip(ControlMode, stationLocked ? "ปลดล็อกเครื่องก่อนควบคุม" : hasImage ? null : "รอให้ภาพพร้อมก่อนควบคุม");
         if (stopControl is not null) stopControl.IsVisible = ControlRequested;
+        if (paste is not null)
+        {
+            paste.IsVisible = ControlRequested;
+            paste.IsEnabled = CanPaste;
+            ToolTip.SetTip(paste, supportsClipboard ? "วางข้อความหรือส่งไฟล์ที่คัดลอก · Ctrl+V" :
+                "อัปเดตโปรแกรมบนเครื่องผู้ใช้เพื่อใช้คลิปบอร์ด");
+        }
         ControlMode.Classes.Set("control-active", ControlRequested);
         toolbar.BorderBrush = DesktopTheme.Paint(ControlRequested ? theme.Warn : theme.Line);
         var items = new List<StatusItem>
@@ -334,11 +358,16 @@ public partial class ScreenWindow : Window
         if (resolution.Length > 0) items.Add(new("full-screen", resolution, OnRight: true));
         if (audio?.IsListening(this) == true)
             items.Add(new("volume-loud", "ฟังเสียงระบบ", StatusTone.Active, HideBelowWidth: 610));
+        if (ControlRequested && clipboardFeedback is not null)
+            items.Add(new("clipboard", clipboardFeedback, HideBelowWidth: 750));
         if (hasImage && live && fps is > 0)
             items.Add(new("monitor", $"{fps} FPS", OnRight: true, HideBelowWidth: 610));
         if (hasImage && live && roundTripMs is >= 0)
             items.Add(new("global", $"RTT {roundTripMs} ms", OnRight: true, HideBelowWidth: 690,
                 Detail: "เวลารับส่งข้อมูลไป–กลับของการเชื่อมต่อ WebRTC"));
+        if (hasImage && live && bufferMs is >= 0)
+            items.Add(new("clock-circle", $"บัฟเฟอร์ {bufferMs} ms", OnRight: true, HideBelowWidth: 820,
+                Detail: "เวลาเฉลี่ยที่เฟรมรอในบัฟเฟอร์ WebRTC ก่อนถอดรหัส ช่วงการวัดล่าสุด"));
         strip.Set(items.ToArray());
     }
 
@@ -361,7 +390,7 @@ public partial class ScreenWindow : Window
             if (!live)
             {
                 transport = "";
-                fps = roundTripMs = null;
+                fps = roundTripMs = bufferMs = null;
             }
             if (live || fallbackLive) controlRecovery.Stop();
             else if (ControlRequested && !controlRecovery.IsEnabled) controlRecovery.Start();
@@ -377,10 +406,20 @@ public partial class ScreenWindow : Window
             transport = message.Transport switch { "udp" => "UDP", "tcp" => "TCP", _ => "" };
             fps = message.Fps;
             roundTripMs = message.RoundTripMs;
+            bufferMs = message.BufferMs;
             UpdateStatus();
         }
         else if (message.Kind == "input" && CanSendInput && message.Input is { } input)
             InputRequested?.Invoke(this, input);
+        else if (message.Kind == "paste" && CanPaste)
+            PasteRequested?.Invoke(this);
+    }
+
+    internal void SetClipboardFeedback(string? text)
+    {
+        if (closed) return;
+        clipboardFeedback = text;
+        UpdateStatus();
     }
 
     private void OnModeChanged(object? sender, RoutedEventArgs e)
@@ -415,6 +454,12 @@ public partial class ScreenWindow : Window
 
     private void OnKeyDown(object? sender, KeyEventArgs e)
     {
+        if (CanPaste && e.Key == Key.V && e.KeyModifiers == KeyModifiers.Control)
+        {
+            e.Handled = true;
+            PasteRequested?.Invoke(this);
+            return;
+        }
         if (e.Key != Key.F11 && !(e.Key == Key.Escape && fullscreen)) return;
         ToggleFullScreen();
         e.Handled = true;
