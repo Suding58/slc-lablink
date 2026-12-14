@@ -154,8 +154,6 @@
                                     </DataTemplate>
                                 </ListBox.ItemTemplate>
                             </ListBox>
-                            <TextBlock x:Name="RuleError" IsVisible="False" TextWrapping="Wrap" FontSize="13"
-                                Foreground="{DynamicResource ToolAmberInk}"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>

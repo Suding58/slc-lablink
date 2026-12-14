@@ -42,7 +42,7 @@ public partial class ManagementWindow
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
             quickReadable = false;
-            Feedback.Text = "เปิดรายการด่วนที่บันทึกไว้ไม่ได้";
+            WindowFeedback.Show(this, "เปิดรายการด่วนที่บันทึกไว้ไม่ได้");
             Program.Journal.Write("quick_launch_load_error", error: error);
         }
         ActualThemeVariantChanged += (_, _) => DrawQuickLaunch();
@@ -61,7 +61,7 @@ public partial class ManagementWindow
 
     private bool SaveQuickLaunch(QuickItem[] next)
     {
-        if (!quickReadable) { Feedback.Text = "อ่านรายการเดิมไม่ได้ จึงบันทึกการแก้ไขไม่ได้"; return false; }
+        if (!quickReadable) { WindowFeedback.Show(this, "อ่านรายการเดิมไม่ได้ จึงบันทึกการแก้ไขไม่ได้"); return false; }
         var temporary = quickPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -74,7 +74,7 @@ public partial class ManagementWindow
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            Feedback.Text = "บันทึกรายการเปิดด่วนไม่ได้";
+            WindowFeedback.Show(this, "บันทึกรายการเปิดด่วนไม่ได้");
             Program.Journal.Write("quick_launch_save_error", error: error);
             return false;
         }
@@ -132,7 +132,7 @@ public partial class ManagementWindow
     private async Task EditQuickLaunch(QuickKind kind, QuickItem? current)
     {
         if (editingQuick || disposed) return;
-        if (current is null && quickItems.Length >= QuickLimit) { Feedback.Text = "รายการเปิดด่วนเต็มแล้ว"; return; }
+        if (current is null && quickItems.Length >= QuickLimit) { WindowFeedback.Show(this, "รายการเปิดด่วนเต็มแล้ว"); return; }
         editingQuick = true;
         try
         {
@@ -202,7 +202,7 @@ public partial class ManagementWindow
     {
         var targets = Selected();
         var online = targets.Where(desk => desk.Online).ToArray();
-        if (online.Length == 0 && current is null) { Feedback.Text = "เลือกเครื่องผู้ใช้ที่ออนไลน์เพื่ออ่านรายการโปรแกรม"; return null; }
+        if (online.Length == 0 && current is null) { WindowFeedback.Show(this, "เลือกเครื่องผู้ใช้ที่ออนไลน์เพื่ออ่านรายการโปรแกรม"); return null; }
         Feedback.Text = online.Length > 0 ? "กำลังอ่านรายการโปรแกรมของเครื่องผู้ใช้" : "";
         var snapshots = await ReadInventories(online);
         if (!active || !targets.SequenceEqual(Selected())) return null;
@@ -213,7 +213,7 @@ public partial class ManagementWindow
         Feedback.Text = "";
         if (programs.Length == 0 && current is null)
         {
-            Feedback.Text = "ยังไม่มีรายการโปรแกรมจากเครื่องที่เลือก ลองอีกครั้งหลังเครื่องรายงานข้อมูล";
+            WindowFeedback.Show(this, "ยังไม่มีรายการโปรแกรมจากเครื่องที่เลือก ลองอีกครั้งหลังเครื่องรายงานข้อมูล");
             return null;
         }
 

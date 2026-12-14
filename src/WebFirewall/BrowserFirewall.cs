@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Classroom.Client;
 
 namespace Classroom.WebFirewall;
 
@@ -11,26 +12,40 @@ internal sealed class BrowserFirewall : IDisposable
     private static readonly string[] BrowserPaths =
     [
         "Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe", "Mozilla Firefox/firefox.exe",
-        "BraveSoftware/Brave-Browser/Application/brave.exe", "Vivaldi/Application/vivaldi.exe", "Opera/opera.exe"
+        "BraveSoftware/Brave-Browser/Application/brave.exe", "Vivaldi/Application/vivaldi.exe", "Opera/opera.exe",
+        "Opera GX/opera.exe"
     ];
     private string? applied;
+    private long verifyAt;
+    private Dictionary<string, RuleState> expected = [];
+
+    private sealed record RuleState(bool Enabled, int Direction, int Action, int Profiles, int Protocol,
+        string? Program, string? Ports, string? Addresses);
 
     public void Apply(bool enabled, IPAddress[] controller)
     {
-        if (enabled && controller.Length == 0) throw new InvalidOperationException("Controller address is unavailable.");
+        if (enabled && controller.Length == 0) throw new FirewallPolicyException(WebPolicyIssue.FirewallController);
         var exceptions = enabled ? ExceptController(controller) : "";
         var programs = enabled ? FindBrowsers() : [];
         var state = exceptions + "|" + string.Join('|', programs);
-        if (applied == state) return;
+        if (applied == state && Environment.TickCount64 < verifyAt) return;
 
         dynamic policy = Open("HNetCfg.FwPolicy2");
         dynamic collection = policy.Rules;
         if (enabled)
         {
             int activeProfiles = policy.CurrentProfileTypes;
-            if (activeProfiles == 0 || (int)policy.LocalPolicyModifyState != 0 ||
+            if (activeProfiles == 0 ||
                 new[] { 1, 2, 4 }.Any(profile => (activeProfiles & profile) != 0 && !(bool)policy.FirewallEnabled[profile]))
-                throw new InvalidOperationException("Windows Firewall or local rules are disabled for an active profile.");
+                throw new FirewallPolicyException(WebPolicyIssue.FirewallDisabled);
+            // The Windows inbound-only restriction leaves these outbound rules available.
+            if ((int)policy.LocalPolicyModifyState is not (0 or 2))
+                throw new FirewallPolicyException(WebPolicyIssue.FirewallManaged);
+        }
+        if (applied == state && RulesMatch(collection))
+        {
+            verifyAt = Environment.TickCount64 + 15_000;
+            return;
         }
         Clear(collection);
         try
@@ -40,9 +55,14 @@ internal sealed class BrowserFirewall : IDisposable
                 Add(collection, "TCP web", protocol: 6, remote: exceptions);
                 Add(collection, "UDP web", protocol: 17, remote: exceptions);
                 foreach (var (program, index) in programs.Select((path, index) => (path, index)))
-                    Add(collection, $"Browser {index + 1}", program: program);
+                    Add(collection, $"Browser {index + 1}", remote: exceptions, program: program);
             }
+            Dictionary<string, RuleState>? saved = ReadOwnedRules(collection);
+            if (saved?.Count != (enabled ? programs.Length + 2 : 0))
+                throw new InvalidOperationException("Windows Firewall did not retain the requested rules.");
+            expected = saved;
             applied = state;
+            verifyAt = Environment.TickCount64 + 15_000;
         }
         catch
         {
@@ -52,17 +72,20 @@ internal sealed class BrowserFirewall : IDisposable
         }
     }
 
-    private static string[] FindBrowsers()
+    internal static string[] FindBrowsers(string? localAppData = null)
     {
         var roots = new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
             .Select(Environment.GetFolderPath).Where(root => !string.IsNullOrEmpty(root)).Distinct(StringComparer.OrdinalIgnoreCase);
+        if (localAppData is not null)
+            roots = roots.Concat([localAppData, Path.Combine(localAppData, "Programs")]);
         return roots.SelectMany(root => BrowserPaths.Select(path => Path.GetFullPath(Path.Combine(root, path))))
             .Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     internal static string ExceptController(IPAddress[] controller)
     {
-        var excluded = controller.Select(address => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToArray();
+        var excluded = controller.Append(IPAddress.Loopback).Append(IPAddress.IPv6Loopback)
+            .Select(address => address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToArray();
         return string.Join(',', Ranges(AddressFamily.InterNetwork, 4)
             .Concat(Ranges(AddressFamily.InterNetworkV6, 16)));
 
@@ -105,11 +128,8 @@ internal sealed class BrowserFirewall : IDisposable
         rule.Protocol = protocol ?? 256;
         rule.Enabled = true;
         if (program is not null) rule.ApplicationName = program;
-        if (protocol is not null)
-        {
-            rule.RemotePorts = "80,443,8080,8443";
-            rule.RemoteAddresses = remote!;
-        }
+        if (protocol is not null) rule.RemotePorts = "80,443,8080,8443";
+        if (remote is not null) rule.RemoteAddresses = remote;
         collection.Add(rule);
     }
 
@@ -125,9 +145,37 @@ internal sealed class BrowserFirewall : IDisposable
         foreach (var name in names) collection.Remove(name);
     }
 
+    private bool RulesMatch(dynamic collection)
+    {
+        Dictionary<string, RuleState>? current = ReadOwnedRules(collection);
+        return current is not null && current.Count == expected.Count &&
+            expected.All(rule => current.TryGetValue(rule.Key, out var actual) && rule.Value == actual);
+    }
+
+    private static Dictionary<string, RuleState>? ReadOwnedRules(dynamic collection)
+    {
+        var rules = new Dictionary<string, RuleState>(StringComparer.Ordinal);
+        foreach (var candidate in (System.Collections.IEnumerable)collection)
+        {
+            dynamic rule = candidate;
+            string name = rule.Name;
+            if (rule.Grouping != Group || !name.StartsWith(Group + " ", StringComparison.Ordinal)) continue;
+            int protocol = rule.Protocol;
+            var state = new RuleState(rule.Enabled, rule.Direction, rule.Action, rule.Profiles, protocol,
+                rule.ApplicationName, protocol is 6 or 17 ? (string?)rule.RemotePorts : null, rule.RemoteAddresses);
+            if (!rules.TryAdd(name, state)) return null;
+        }
+        return rules;
+    }
+
     public void Dispose()
     {
         applied = null;
         Apply(false, []);
     }
+}
+
+internal sealed class FirewallPolicyException(WebPolicyIssue issue) : InvalidOperationException
+{
+    public WebPolicyIssue Issue { get; } = issue;
 }

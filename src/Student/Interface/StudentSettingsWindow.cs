@@ -50,8 +50,6 @@ internal sealed class StudentSettingsWindow : Window
         password.PasswordChar = '●';
         password.MaxLength = 128;
         theme.InputIcon(password, "lock");
-        var feedback = theme.Text("", 14, theme.Warn);
-        feedback.IsVisible = false;
         var unlock = theme.Action("ปลดล็อก", "lock", true);
         unlock.IsDefault = true;
         unlock.Click += (_, _) =>
@@ -60,18 +58,18 @@ internal sealed class StudentSettingsWindow : Window
             if (now >= nextAttempt && StationSettingsPassword.Verify(password.Text ?? ""))
             {
                 password.Text = "";
+                WindowFeedback.Clear(this);
                 ShowSettings();
                 return;
             }
-            feedback.Text = now < nextAttempt ? "รอสักครู่ก่อนลองอีกครั้ง" : "รหัสตั้งค่าไม่ถูกต้อง";
+            WindowFeedback.Show(this, now < nextAttempt ? "รอสักครู่ก่อนลองอีกครั้ง" : "รหัสตั้งค่าไม่ถูกต้อง");
             if (now >= nextAttempt) nextAttempt = now + 1500;
-            feedback.IsVisible = true;
             password.SelectAll();
             password.Focus();
         };
         var actions = Row(8, cancel, unlock);
         actions.HorizontalAlignment = HorizontalAlignment.Right;
-        Page("ปลดล็อกการตั้งค่า", theme.Text("ใช้รหัสของเครื่องนี้ได้แม้ผู้ดูแลออฟไลน์", 14, theme.Muted), password, feedback, actions);
+        Page("ปลดล็อกการตั้งค่า", theme.Text("ใช้รหัสของเครื่องนี้ได้แม้ผู้ดูแลออฟไลน์", 14, theme.Muted), password, actions);
         Opened += (_, _) => password.Focus();
     }
 
@@ -90,8 +88,6 @@ internal sealed class StudentSettingsWindow : Window
             room.IsEnabled = change.IsChecked == true;
             if (room.IsEnabled) { room.Focus(); room.SelectAll(); }
         };
-        var feedback = theme.Text("", 14, theme.Warn);
-        feedback.IsVisible = false;
         var cancel = theme.Action("ยกเลิก", "close-circle");
         var apply = theme.Action("บันทึก", "check-circle", true);
         apply.IsDefault = true;
@@ -121,9 +117,9 @@ internal sealed class StudentSettingsWindow : Window
                 ? $"รหัสจับคู่ {device.ToUpperInvariant()}" : "รอรหัสจับคู่จากผู้ดูแล", 14, theme.Muted),
             Field("ชื่อแสดงของเครื่อง", name), shownName, change, Field("ชื่อห้องเรียน", room),
             theme.Text("เมื่อเปลี่ยนห้อง เครื่องจะออกจากห้องเดิมและส่งคำขอให้ผู้ดูแลห้องใหม่เมื่อพบห้องบน LAN", 13, theme.Muted),
-            feedback, actions);
+            actions);
         name.Focus();
-        void Error(string problem) { feedback.Text = problem; feedback.IsVisible = true; }
+        void Error(string problem) => WindowFeedback.Show(this, problem);
     }
 
     private Control Field(string label, TextBox input) => Column(4, theme.Text(label, 14, bold: true), input);

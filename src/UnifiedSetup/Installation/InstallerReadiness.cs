@@ -10,14 +10,18 @@ internal static partial class Installer
 {
     private const long InstallationBuffer = 128L * 1024 * 1024;
 
-    internal static SetupCheck[] CheckReadiness(string role, NetworkChoice? network, bool includeReleases)
+    internal static SetupCheck[] CheckReadiness(string role, NetworkChoice? network, bool includeReleases,
+        bool checkInstallerElevation = false)
     {
         var checkingTeacher = role == "teacher";
+        var requiresElevation = checkingTeacher || checkInstallerElevation;
         var webView = WebViewVersion();
         var checks = new List<SetupCheck>
         {
-            new("สิทธิ์ Windows", !checkingTeacher || IsAdmin,
-                !checkingTeacher ? "ติดตั้งให้บัญชี Windows นี้" : IsAdmin ? "มีสิทธิ์ผู้ดูแล" : "เปิดตัวติดตั้งด้วย Run as administrator"),
+            new("สิทธิ์ Windows", !requiresElevation || IsAdmin,
+                !requiresElevation ? "ติดตั้งไฟล์สำหรับบัญชี Windows นี้" :
+                IsAdmin ? checkingTeacher ? "ตัวติดตั้งมีสิทธิ์ผู้ดูแล" : "ตัวติดตั้งมีสิทธิ์ตั้งบริการ LocalSystem"
+                    : "เปิดตัวติดตั้งด้วย Run as administrator"),
             new("Microsoft Edge WebView2", webView is not null,
                 webView is null ? "ติดตั้ง Microsoft Edge WebView2 Runtime แล้วตรวจอีกครั้ง" : $"พบ Runtime รุ่น {webView}")
         };

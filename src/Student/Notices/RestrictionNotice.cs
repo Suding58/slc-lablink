@@ -2,7 +2,7 @@ using System.Drawing.Drawing2D;
 
 namespace Classroom.Student;
 
-internal sealed class RestrictionNotice : StatusBadge
+internal class RestrictionNotice : StatusBadge
 {
     private static readonly Color Navy = Color.FromArgb(13, 25, 46);
     private static readonly Color Slate = Color.FromArgb(26, 47, 79);

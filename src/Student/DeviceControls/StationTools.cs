@@ -14,6 +14,8 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
 {
     private volatile AccessSettings settings = AccessSettings.Open;
     private readonly WindowsWebPolicy nativeWeb = new();
+    private readonly BrowserPolicyRefresh browserRefresh = new();
+    private bool serviceWebPolicy;
     private readonly OutputAudio audio = new(api, audioChanged);
     private readonly StudentFiles files = new(Path.Combine(storage, "received"));
     private readonly DesktopWallpaper wallpaper = new(storage);
@@ -41,9 +43,32 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
     public string? AppPolicyRevision { get; private set; }
     public bool NativeWebFailed => nativeWeb.Failed;
     public bool NativeWebPrepared => nativeWeb.Prepared;
+    public WebPolicyIssue? NativeWebIssue => nativeWeb.Issue;
     public bool AllowsApp(string name) => settings.AllowsApp(name);
 
     private bool refreshRequested;
+    private long policyRead;
+
+    // A file transfer or program inventory can hold the general command queue.
+    // Read the web-only snapshot without taking another task from that queue.
+    private async Task RefreshWeb(CancellationToken stop)
+    {
+        var read = ++policyRead;
+        var current = generation;
+        try
+        {
+            var snapshot = await api.Get<FirewallPolicyLease>("api/station/firewall/lease", stop);
+            if (stop.IsCancellationRequested || current != generation || read != policyRead ||
+                snapshot.BrowserSettings is not { } web || !web.Valid()) return;
+            SetWebLease(snapshot.Expires is { } expiry && snapshot.BrowserRestore is { } restore && restore.Valid()
+                ? new WebPolicyLease(expiry, restore) : null);
+            Apply(settings.ChangeWeb(web) with { WebEnabled = web.WebEnabled });
+            ExpireWebLease();
+            if (!serviceWebPolicy) nativeWeb.Apply(settings);
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException
+            or System.Text.Json.JsonException) { /* The queued refresh retries after the current command. */ }
+    }
 
     public async Task Refresh(bool desktopLocked, CancellationToken stop, bool expedited = false)
     {
@@ -51,6 +76,7 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
         if (busy)
         {
             refreshRequested |= expedited;
+            if (expedited) await RefreshWeb(stop);
             return;
         }
         busy = true;
@@ -64,16 +90,20 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
                 pendingReport = null;
             }
 
+            var read = ++policyRead;
             var response = await api.Get<StationManagement>("api/station/tools", stop);
             if (stop.IsCancellationRequested || generation != requestGeneration) return;
-            if (response.Settings.Valid())
+            serviceWebPolicy = response.ServiceWebPolicy;
+            if (read == policyRead && response.Settings.Valid())
             {
                 SetWebLease(response.WebLease);
                 Apply(response.Settings);
                 ExpireWebLease();
                 AppPolicyRevision ??= settings.ApplicationRevision();
             }
-            nativeWeb.Apply(settings);
+            if (!serviceWebPolicy) nativeWeb.Apply(settings);
+            var writtenRevision = serviceWebPolicy ? response.ServiceBrowserWrittenRevision : nativeWeb.Failed ? null : nativeWeb.Revision;
+            await browserRefresh.Observe(writtenRevision, settings, stop);
             audio.Set(response.Listen);
             foreach (var task in response.Tasks)
             {
@@ -81,6 +111,12 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
                 if (pendingReport is null) continue;
                 await api.Post("api/station/tools/report", pendingReport, stop);
                 pendingReport = null;
+            }
+            if (response.WebLogRequest is { } webLog)
+            {
+                var report = await Task.Run(() => WebLogReader.Read(webLog, WebLogSource.Browser, WebLogWriter.StudentApp), stop);
+                try { await api.Post("api/station/tools/web-log", report, stop); }
+                catch (HttpRequestException error) when (error.StatusCode == System.Net.HttpStatusCode.NotFound) { }
             }
             if (response.InventoryRequested)
                 await api.Post("api/station/tools/inventory", new StationInventory(files.Available(), programs.Refresh()), stop);
@@ -108,7 +144,7 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
         SetWebLease(null);
         Apply(AccessSettings.Open);
         AppPolicyRevision = null;
-        nativeWeb.Dispose();
+        if (!serviceWebPolicy) nativeWeb.Dispose();
     }
 
     public void ExpireWebLease()
@@ -116,7 +152,7 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
         if (webLease is not { } lease || lease.Expires > DateTimeOffset.UtcNow) return;
         SetWebLease(null);
         Apply(settings.ChangeWeb(lease.Restore) with { WebEnabled = lease.Restore.WebEnabled });
-        nativeWeb.Apply(settings);
+        if (!serviceWebPolicy) nativeWeb.Apply(settings);
     }
 
     private void Apply(AccessSettings policy)
@@ -312,7 +348,7 @@ internal sealed class StationTools(ClassroomApi api, string storage, Action<stri
 
     internal void Dispose(bool clearWebPolicy)
     {
-        if (clearWebPolicy) nativeWeb.Dispose();
+        if (clearWebPolicy && !serviceWebPolicy) nativeWeb.Dispose();
         audio.Dispose();
     }
 }

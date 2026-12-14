@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Http.Features;
 
 namespace Classroom.Server;
 
-sealed class Management(School school, Room room) : IDisposable
+sealed partial class Management(School school, Room room) : IDisposable
 {
     private sealed record Work(DeviceTask Task, string Device, string Status, string Detail,
         DateTimeOffset Created, DateTimeOffset Deadline, Guid Batch, SharedFile? File = null,
@@ -34,13 +34,38 @@ sealed class Management(School school, Room room) : IDisposable
     }
 
     private long unwrittenTransferBytes;
-    private static readonly TimeSpan UpdateTimeout = TimeSpan.FromMinutes(8);
+    // Allow for a five-minute download, the startup probe and service rollback.
+    private static readonly TimeSpan UpdateTimeout = TimeSpan.FromMinutes(12);
     private readonly Dictionary<Guid, Work> work = [];
     private readonly Dictionary<string, (StationInventory Value, DateTimeOffset Seen)> inventories = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (FirewallReport Value, DateTimeOffset Seen)> firewall = new(StringComparer.Ordinal);
     private readonly string policyPath = Path.ChangeExtension(school.Data, ".access.json");
     private Dictionary<string, AccessSettings> policies = ReadPolicies(school);
     private readonly Dictionary<string, (AccessSettings Rule, DateTimeOffset Expires)> timedWeb = new(StringComparer.Ordinal);
+    private sealed class WebChange
+    {
+        internal Guid Token { get; } = Guid.NewGuid();
+        internal TaskCompletionSource Signal { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+    private readonly Dictionary<string, WebChange> webChanges = new(StringComparer.Ordinal);
+
+    private void SignalWebChange(string id)
+    {
+        if (webChanges.Remove(id, out var change)) change.Signal.TrySetResult();
+    }
+
+    public async Task<bool> WaitForWebChange(string id, Guid since, CancellationToken stop)
+    {
+        Task signal;
+        lock (gate)
+        {
+            if (!webChanges.TryGetValue(id, out var change) || change.Token != since) return true;
+            signal = change.Signal.Task;
+        }
+        try { await signal.WaitAsync(TimeSpan.FromMilliseconds(2500), stop); }
+        catch (TimeoutException) { return false; }
+        return true;
+    }
 
     private AccessSettings EffectivePolicy(string id)
     {
@@ -63,9 +88,16 @@ sealed class Management(School school, Room room) : IDisposable
         lock (gate)
         {
             var lease = Lease(id);
-            return new(EffectivePolicy(id).Effective().Web == AccessMode.BlockAll, lease?.Expires,
-                lease?.Restore.Web == AccessMode.BlockAll);
+            var policy = EffectivePolicy(id).Effective();
+            if (!webChanges.TryGetValue(id, out var change)) webChanges[id] = change = new WebChange();
+            return new(policy.Web == AccessMode.BlockAll, lease?.Expires,
+                lease?.Restore.Web == AccessMode.BlockAll, PendingWebLog(id, WebLogSource.Firewall),
+                BrowserOnly(policy), lease is null ? null : BrowserOnly(lease.Restore),
+                Firewall(id)?.BrowserService == true ? PendingWebLog(id, WebLogSource.Browser) : null, change.Token);
         }
+
+        static AccessSettings BrowserOnly(AccessSettings policy) =>
+            new(policy.Web, policy.WebList(policy.Web), AccessMode.Open, []);
     }
     private readonly Queue<AudioFrame> audio = new();
     private readonly object gate = new();
@@ -81,7 +113,9 @@ sealed class Management(School school, Room room) : IDisposable
         {
             inventories.Remove(device);
             timedWeb.Remove(device);
+            SignalWebChange(device);
             firewall.Remove(device);
+            webLogs.Remove(device);
             foreach (var id in work.Where(item => item.Value.Device == device).Select(item => item.Key).ToArray())
                 work.Remove(id);
             if (audioDevice == device)
@@ -110,7 +144,11 @@ sealed class Management(School school, Room room) : IDisposable
             if (request.DurationSeconds is { } duration)
             {
                 var deadline = DateTimeOffset.UtcNow.AddSeconds(duration);
-                foreach (var id in request.Devices) timedWeb[id] = (request.Settings!, deadline);
+                foreach (var id in request.Devices)
+                {
+                    timedWeb[id] = (request.Settings!, deadline);
+                    SignalWebChange(id);
+                }
                 return Results.NoContent();
             }
             var next = new Dictionary<string, AccessSettings>(policies, StringComparer.Ordinal);
@@ -136,7 +174,11 @@ sealed class Management(School school, Room room) : IDisposable
                 StorageFile.Move(temp, policyPath, overwrite: true);
                 policies = next;
                 if (!request.AppsOnly)
-                    foreach (var id in request.Devices) timedWeb.Remove(id);
+                    foreach (var id in request.Devices)
+                    {
+                        timedWeb.Remove(id);
+                        SignalWebChange(id);
+                    }
             }
             finally { if (StorageFile.Exists(temp)) StorageFile.Delete(temp); }
         }
@@ -184,33 +226,53 @@ sealed class Management(School school, Room room) : IDisposable
             var apps = !desk.Online ? "offline" : !desk.AppPolicyReporting ? "unreported" :
                 !string.Equals(desk.AppPolicyRevision, policy.ApplicationRevision(), StringComparison.OrdinalIgnoreCase) ? "pending" :
                 policy.Apps == AccessMode.Open ? "open" : "applied";
-            return new DevicePolicyStatus(desk.Id, WebStatus(desk, policy), apps, Lease(desk.Id)?.Expires);
+            var web = WebStatus(desk, policy);
+            return new DevicePolicyStatus(desk.Id, web.Status, apps, Lease(desk.Id)?.Expires, web.Issue);
         }).ToArray();
     }
 
     public DeviceWebStatus[] WebStatuses() => room.Desks()
-        .Select(desk => new DeviceWebStatus(desk.Id, WebStatus(desk, Policy(desk.Id).Effective()))).ToArray();
+        .Select(desk => new DeviceWebStatus(desk.Id, WebStatus(desk, Policy(desk.Id).Effective()).Status)).ToArray();
 
-    private string WebStatus(Desk desk, AccessSettings policy)
+    private (string Status, WebPolicyIssue? Issue) WebStatus(Desk desk, AccessSettings policy)
     {
+        if (!desk.Online) return ("offline", null);
         var firewall = Firewall(desk.Id);
         var revision = BrowserRules.From(policy).Revision;
-        return !desk.Online ? "offline" :
-            policy.Web == AccessMode.BlockAll ? firewall switch
+        var revisionMatches = string.Equals(desk.WebRevision, revision, StringComparison.OrdinalIgnoreCase);
+        var serviceBrowser = firewall?.BrowserService == true;
+        var browserReady = serviceBrowser
+            ? string.Equals(firewall?.BrowserRevision, revision, StringComparison.OrdinalIgnoreCase)
+            : desk.NativeWebPolicy && revisionMatches;
+        var browserIssue = serviceBrowser ? firewall?.BrowserIssue : desk.WebIssue;
+        var browserFailed = serviceBrowser ? browserIssue is not null : desk.WebRuleFailed;
+        if (policy.Web == AccessMode.BlockAll)
+            return firewall switch
             {
-                { Failed: true } => "firewall-failed",
-                { Applied: true } => "firewall-applied",
-                _ => "firewall-pending"
-            } :
-            firewall is { Failed: true } ? "firewall-failed" :
-            firewall is { Applied: true } ? "firewall-pending" :
-            desk.ClassroomWeb && policy.Web == AccessMode.Open ? "classroom-open" :
+                { Failed: true, RequestedBlock: not false } => ("firewall-failed", firewall.Issue),
+                { Applied: true } => ("firewall-applied", null),
+                _ when browserReady && browserFailed => ("failed", browserIssue),
+                _ when browserReady => ("native-only", null),
+                _ => ("firewall-pending", null)
+            };
+        if (firewall is { Failed: true, RequestedBlock: not true }) return ("firewall-failed", firewall.Issue);
+        if (firewall is { Applied: true }) return ("firewall-pending", null);
+        if (policy.Web is AccessMode.AllowOnly or AccessMode.BlockListed &&
+            string.Equals(firewall?.FilterRevision, revision, StringComparison.OrdinalIgnoreCase))
+            return browserFailed ? ("filter-partial", browserIssue) : ("filter-applied", null);
+        if (serviceBrowser)
+            return !browserReady ? ("pending", null) : browserFailed ? ("failed", browserIssue) :
+                (policy.Web == AccessMode.Open ? "open" : "native-written", null);
+
+        var status = desk.ClassroomWeb && policy.Web == AccessMode.Open ? "classroom-open" :
             desk.ClassroomWeb && !desk.WebManagement ? "open-classroom" :
             !desk.WebManagement ? "disconnected" :
-            !string.Equals(desk.WebRevision, revision, StringComparison.OrdinalIgnoreCase) ? "pending" :
+            !revisionMatches ? "pending" :
             desk.WebRuleFailed ? "failed" : policy.Web == AccessMode.Open ? "open" :
             desk.NativeWebPolicy ? "native-written" :
             desk.ClassroomWeb ? "classroom-applied" : "applied";
+        return (status, status != "failed" ? null : desk.WebIssue == WebPolicyIssue.BrowserPermission
+            ? firewall?.BrowserIssue ?? WebPolicyIssue.BrowserServiceUnavailable : desk.WebIssue);
     }
 
     public IResult Send(ActionRequest request)
@@ -403,6 +465,8 @@ sealed class Management(School school, Room room) : IDisposable
                     if (release is null) issue = "ยังไม่มีชุดอัปเดตสำหรับเครื่องผู้ใช้ที่เผยแพร่ผ่าน LAN";
                     else if (desk!.Version is not { RemoteUpdate: true } installed)
                         issue = "ติดตั้งรุ่นที่รองรับอัปเดตจากผู้ดูแลบนเครื่องนี้ก่อน";
+                    else if (release.FullStation && !installed.UpdateService)
+                        issue = "ต้องติดตั้ง SLC LabLink Update Service ครั้งแรก · เปิดตัวติดตั้งแล้วเลือกซ่อมแซมผู้ใช้";
                     else if (Version.Parse(installed.Build) >= Version.Parse(release.Version))
                     {
                         var detail = installed.Build == release.Version
@@ -482,8 +546,12 @@ sealed class Management(School school, Room room) : IDisposable
                     tasks = [pending.Task];
                 }
             }
+            var firewallReport = Firewall(device);
+            var serviceWebPolicy = firewallReport?.BrowserService == true;
             return new(Policy(device).Effective(), tasks, Listening(device),
-                CurrentInventory(device) is null, Lease(device));
+                CurrentInventory(device) is null, Lease(device),
+                serviceWebPolicy ? null : PendingWebLog(device, WebLogSource.Browser), serviceWebPolicy,
+                serviceWebPolicy && firewallReport!.BrowserIssue is null ? firewallReport.BrowserRevision : null);
         }
     }
 

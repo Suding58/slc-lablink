@@ -159,7 +159,11 @@ internal sealed class StudentHomeWindow : Window
         {
             if (runtime is not { } agent) return;
             help.IsEnabled = false;
-            try { Report(await agent.RequestHelp() ? "ส่งคำขอเข้าคิวแล้ว" : "ส่งคำขอไม่ได้ ตรวจการเชื่อมต่อ"); }
+            try
+            {
+                var sent = await agent.RequestHelp();
+                Report(sent ? "ส่งคำขอเข้าคิวแล้ว" : "ส่งคำขอไม่ได้ ตรวจการเชื่อมต่อ", warning: !sent);
+            }
             finally { help.IsEnabled = true; }
         };
         var submit = theme.Action("ส่งไฟล์ให้ผู้ดูแล", "folder-with-files");
@@ -229,7 +233,7 @@ internal sealed class StudentHomeWindow : Window
         {
             var round = (await agent.ActiveCollections()).FirstOrDefault();
             if (round is null) { Report("ยังไม่มีรอบรับไฟล์สำหรับเครื่องนี้"); return; }
-            if (round.Submitted) { Report($"ส่งไฟล์ในรอบ «{round.Title}» แล้ว"); return; }
+            if (round.Submitted) { Report($"ส่งไฟล์ในรอบ «{round.Title}» แล้ว", warning: false); return; }
             var selected = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
                 { Title = $"เลือกไฟล์สำหรับรอบ {round.Title}", AllowMultiple = false });
             if (selected.Count != 1) return;
@@ -238,7 +242,7 @@ internal sealed class StudentHomeWindow : Window
                 !ManagementLimits.ValidFilename(selected[0].Name))
             { Report("เลือกไฟล์ขนาด 1 ไบต์ถึง 10 MiB และชื่อไฟล์ที่ Windows รองรับ"); return; }
             var result = await agent.SubmitCollection(round.Id, selected[0].Name, stream);
-            Report(result is null ? "ส่งไฟล์ไม่สำเร็จ" : $"ส่ง {result.Name} ในรอบ «{round.Title}» แล้ว");
+            Report(result is null ? "ส่งไฟล์ไม่สำเร็จ" : $"ส่ง {result.Name} ในรอบ «{round.Title}» แล้ว", warning: result is null);
         }
         catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException
             or UnauthorizedAccessException or InvalidDataException)
@@ -313,7 +317,12 @@ internal sealed class StudentHomeWindow : Window
         feedback.Text = error;
     });
 
-    public void Report(string text) => Dispatcher.UIThread.Post(() => feedback.Text = text);
+    public void Report(string text, bool warning = true) => Dispatcher.UIThread.Post(() =>
+    {
+        if (entry is { IsVisible: true }) WindowFeedback.Show(entry, text, warning);
+        else if (IsVisible) WindowFeedback.Show(this, text, warning);
+        else feedback.Text = text;
+    });
 
     public void AddMessage(string text) => Dispatcher.UIThread.Post(() =>
     {

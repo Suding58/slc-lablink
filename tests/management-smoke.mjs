@@ -150,6 +150,28 @@ try {
   assert.deepEqual(parallelTasks.map(tasks => tasks.map(task => task.kind)), [[13], [13]]);
   await Promise.all(tokens.map((token, index) => reportUpdate(token, parallelTasks[index][0], true)));
   console.log('PASS sequential LAN updates wait for results in request order and parallel mode releases both stations');
+  const fullRelease = { role: 'student', version: '1.6.73', displayVersion: '1.0.2',
+    fullStation: true, bytes: packageBytes.length, sha256: createHash('sha256').update(packageBytes).digest('hex') };
+  await writeFile(join(publication, 'release.json'), JSON.stringify(fullRelease));
+  await tap('action', { body: { ...update, devices: ['pc01'], updateMode: 0 } });
+  assert.deepEqual((await (await desk(one)).json()).tasks, []);
+  assert.ok((await (await tap('recent')).json()).some(row => row.device === 'pc01' &&
+    row.status === 'failed' && row.detail.includes('Update Service')));
+  for (const token of tokens)
+    await buildPulse(token, token === one ? 'PC07' : 'PC06',
+      { ...studentVersion('1.0.2', '1.6.72'), updateService: true });
+  for (const updateMode of [0, 1]) {
+    await tap('action', { body: { ...update, devices: ['pc01', 'pc02'], updateMode } });
+    const [first] = (await (await desk(one)).json()).tasks;
+    assert.equal(first.text, fullRelease.version);
+    const second = (await (await desk(two)).json()).tasks;
+    assert.equal(second.length, updateMode);
+    await reportUpdate(one, first, true);
+    const next = second[0] ?? (await (await desk(two)).json()).tasks[0];
+    assert.equal(next.text, fullRelease.version);
+    await reportUpdate(two, next, true);
+  }
+  console.log('PASS full station package requires initial service and supports both queue modes');
   await Promise.all(tokens.map(ping));
   await tap('recent', { token: one, code: 403 });
   const noticePath = '/api/teacher/screen-notices';
@@ -346,19 +368,142 @@ try {
   assert.deepEqual(active((await (await desk(one)).json()).settings), web);
   const firewallPath = '/api/station/firewall';
   const webStatus = async () => (await (await tap('web-status')).json()).find(row => row.device === 'pc01').status;
+  const policyStatus = async () => (await (await tap('policy-status')).json()).find(row => row.device === 'pc01');
   assert.equal(await (await call(firewallPath, { token: one })).json(), false);
   await tap('policy', { code: 204, body: { devices: ['pc01'], webOnly: true, enabled: true, settings: { ...base, web: 3 } } });
   assert.equal(await (await call(firewallPath, { token: one })).json(), true);
   assert.equal(await (await call(firewallPath, { token: two })).json(), false);
   await call(firewallPath, { token: teacher, code: 403 });
   assert.equal(await webStatus(), 'firewall-pending');
+  const blockAllRevision = createHash('sha256').update('3\n').digest('hex');
+  await call('/api/station/pulse', { token: one, body: {
+    video: false, management: true, webManagement: true, nativeWebPolicy: true, webRevision: blockAllRevision
+  } });
+  assert.equal(await webStatus(), 'native-only');
+  await call('/api/station/pulse', { token: one, body: {
+    video: false, management: true, webManagement: true, nativeWebPolicy: true,
+    webRevision: blockAllRevision, webRuleFailed: true, webIssue: 0
+  } });
+  assert.equal(await webStatus(), 'failed');
+  assert.equal((await policyStatus()).webIssue, 0);
+  await call(firewallPath, { token: one, body: { applied: false, failed: true }, code: 204 });
+  assert.equal(await webStatus(), 'firewall-failed');
+  await call(firewallPath, { token: one, body: {
+    applied: false, failed: true, requestedBlock: true, issue: 4
+  }, code: 204 });
+  assert.equal((await policyStatus()).webIssue, 4);
   await call(firewallPath, { token: one, body: { applied: true, failed: false }, code: 204 });
   assert.equal(await webStatus(), 'firewall-applied');
   await tap('policy', { code: 204, body: { devices: ['pc01'], webOnly: true, enabled: false } });
   assert.equal(await (await call(firewallPath, { token: one })).json(), false);
   assert.equal(await webStatus(), 'firewall-pending');
+  await call('/api/station/pulse', { token: one, body: {
+    video: false, management: true, webManagement: true, nativeWebPolicy: true,
+    webRevision: createHash('sha256').update('0\n').digest('hex')
+  } });
+  await call(firewallPath, { token: one, body: {
+    applied: false, failed: true, requestedBlock: true, issue: 4
+  }, code: 204 });
+  assert.equal(await webStatus(), 'open');
+  await call(firewallPath, { token: one, body: {
+    applied: false, failed: true, requestedBlock: false, issue: 6
+  }, code: 204 });
+  assert.equal(await webStatus(), 'firewall-failed');
+  assert.equal((await policyStatus()).webIssue, 6);
   await call(firewallPath, { token: one, body: { applied: false, failed: false }, code: 204 });
+  await ping(one);
   await tap('policy', { code: 204, body: { devices: ['pc01'], webOnly: true, enabled: true, settings: web } });
+
+  const logPath = 'web-log/pc01';
+  await tap(logPath, { post: true, token: one, code: 403 });
+  const log = await (await tap(logPath, { post: true })).json();
+  assert.equal((await (await tap(logPath, { post: true })).json()).request, log.request);
+  await tap(`web-log/pc02/${log.request}`, { code: 404 });
+  await tap(`${logPath}/${log.request}`, { token: two, code: 403 });
+  assert.equal((await (await desk(one)).json()).webLogRequest, log.request);
+  assert.equal((await (await desk(two)).json()).webLogRequest ?? null, null);
+  const leaseWithLog = await (await call('/api/station/firewall/lease', { token: one })).json();
+  assert.equal(leaseWithLog.webLogRequest, log.request);
+  const entry = { time: new Date().toISOString(), event: 0, issue: 0, hResult: -2147024891, browser: 1,
+    step: 3, writer: 1 };
+  const browserLog = { request: log.request, source: 0, state: 0, entries: [entry] };
+  await desk(two, '/web-log', { body: browserLog, code: 404 });
+  await desk(one, '/web-log', { body: { ...browserLog, entries: Array(61).fill(entry) }, code: 400 });
+  await desk(one, '/web-log', { body: browserLog, code: 204 });
+  let logs = await (await tap(`${logPath}/${log.request}`)).json();
+  assert.deepEqual(logs.browser.entries.map(row => ({ ...row, time: new Date(row.time).toISOString() })), browserLog.entries);
+  assert.equal(logs.firewall, null);
+  assert.equal((await (await desk(one)).json()).webLogRequest ?? null, null);
+  await desk(one, '/web-log', { body: { request: log.request, source: 1, state: 1, entries: [] }, code: 204 });
+  logs = await (await tap(`${logPath}/${log.request}`)).json();
+  assert.equal(logs.firewall.state, 1);
+  assert.equal((await (await call('/api/station/firewall/lease', { token: one })).json()).webLogRequest ?? null, null);
+  await desk(one, '/web-log', { body: browserLog, code: 404 });
+  console.log('PASS teacher-only web log requests, station isolation, bounded entries and partial snapshots');
+
+  const servicePolicy = { ...base, web: 2, websites: ['example.test'] };
+  await tap('policy', { code: 204, body: { devices: ['pc01'], webOnly: true, enabled: true, settings: servicePolicy } });
+  const served = await (await call('/api/station/firewall/lease', { token: one })).json();
+  assert.deepEqual(active(served.browserSettings), servicePolicy);
+  const sitePattern = '^https?://([^/@]+@)?([a-zA-Z0-9-]+\\.)*example\\.test\\.?(:[0-9]+)?([/?]|$)';
+  const serviceRevision = createHash('sha256').update(`2\n${sitePattern}`).digest('hex');
+  await call('/api/station/pulse', { token: one, body: {
+    video: false, management: true, webManagement: true, nativeWebPolicy: true,
+    webRevision: serviceRevision, webRuleFailed: true, webIssue: 1
+  } });
+  assert.equal(await webStatus(), 'failed');
+  assert.equal((await policyStatus()).webIssue, 8);
+  await call(firewallPath, { token: one, body: {
+    applied: false, failed: false, requestedBlock: false, browserIssue: 9
+  }, code: 204 });
+  assert.equal((await policyStatus()).webIssue, 9);
+  assert.equal((await (await desk(one)).json()).serviceBrowserWrittenRevision ?? null, null);
+  await call(firewallPath, { token: one, body: {
+    applied: false, failed: false, requestedBlock: false, browserService: true, browserRevision: serviceRevision
+  }, code: 204 });
+  assert.equal(await webStatus(), 'native-written');
+  const filterStatus = { applied: false, failed: false, requestedBlock: false, browserService: true,
+    browserRevision: serviceRevision, filterRevision: serviceRevision };
+  await call(firewallPath, { token: one, body: { ...filterStatus, filterRevision: 'invalid' }, code: 400 });
+  await call(firewallPath, { token: one, body: { ...filterStatus, filterRevision: '0'.repeat(64) }, code: 204 });
+  assert.equal(await webStatus(), 'native-written');
+  await call(firewallPath, { token: one, body: { ...filterStatus, browserIssue: 1 }, code: 204 });
+  assert.equal(await webStatus(), 'filter-partial');
+  await call(firewallPath, { token: one, body: filterStatus, code: 204 });
+  assert.equal(await webStatus(), 'filter-applied');
+  const written = await (await desk(one)).json();
+  assert.equal(written.serviceWebPolicy, true);
+  assert.equal(written.serviceBrowserWrittenRevision, serviceRevision);
+  const privilegedLog = await (await tap(logPath, { post: true })).json();
+  assert.equal((await (await desk(one)).json()).webLogRequest ?? null, null);
+  const serviceLog = await (await call('/api/station/firewall/lease', { token: one })).json();
+  assert.equal(serviceLog.browserLogRequest, privilegedLog.request);
+  assert.equal(serviceLog.webLogRequest, privilegedLog.request);
+  console.log('PASS service-managed browser policy takes precedence and provides its own logs');
+  await ping(one);
+  assert.ok(served.changeToken);
+  const waitPath = `/api/station/firewall/changed/${served.changeToken}`;
+  // The service and the teacher use separate connections. Don't queue the
+  // teacher's POST behind the long poll in a shared HTTP/1.1 connection pool.
+  const waiting = new Promise((resolve, reject) => {
+    const poll = request(origin + waitPath, {
+      agent: false, headers: { Authorization: 'Bearer ' + one }, signal: AbortSignal.timeout(5000)
+    }, response => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => { body += chunk; });
+      response.on('error', reject);
+      response.on('end', () => resolve([response.statusCode, body]));
+    });
+    poll.on('error', reject);
+    poll.end();
+  });
+  await pause(100);
+  await tap('policy', { code: 204, body: { devices: ['pc01'], webOnly: true, enabled: true, settings: web } });
+  assert.deepEqual(await waiting, [200, 'true']);
+  assert.equal(await (await call(waitPath, { token: one })).json(), true);
+  assert.notEqual(await webStatus(), 'filter-applied');
+  console.log('PASS live web policy notification, stale tokens and station filter revision matching');
 
   await tap('action', { body: { devices: ['pc01'], kind: 5, value: 35 } });
   const [task] = (await (await desk(one)).json()).tasks;

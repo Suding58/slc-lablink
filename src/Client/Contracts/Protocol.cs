@@ -40,8 +40,8 @@ public sealed record StudentPulse(string? SessionId, bool Video, string? VideoEr
     bool CloseOpenAppsTools = false, StationVersion? Version = null, string? DetectedWakeMac = null,
     bool DesktopUnavailable = false, bool DesktopActions = false, PowerBlockReason PowerBlock = PowerBlockReason.None,
     Guid? WindowsSessionInstance = null, bool ClipboardTools = false, bool LargeFileTransfers = false,
-    bool ExtendedFileTransfers = false);
-public sealed record StationVersion(string Display, string Build, bool RemoteUpdate = false)
+    bool ExtendedFileTransfers = false, WebPolicyIssue? WebIssue = null);
+public sealed record StationVersion(string Display, string Build, bool RemoteUpdate = false, bool UpdateService = false)
 {
     public bool IsValid() => LanRelease.IsThreePartVersion(Display) && LanRelease.IsThreePartVersion(Build);
 }
@@ -76,7 +76,7 @@ public sealed record Desk(string Id, string Name, bool Online, string? Student, 
     StationVersion? Version = null, string? WakeMac = null, string? DetectedWakeMac = null,
     bool DesktopUnavailable = false, bool DesktopActions = false, PowerBlockReason PowerBlock = PowerBlockReason.None,
     bool WindowsSessionTools = false, bool ClipboardTools = false, bool LargeFileTransfers = false,
-    bool ExtendedFileTransfers = false)
+    bool ExtendedFileTransfers = false, WebPolicyIssue? WebIssue = null)
 {
     public bool CanReceiveFile(long bytes) => ExtendedFileTransfers ||
         bytes <= (LargeFileTransfers ? ManagementLimits.PreviousTransferLimit : ManagementLimits.MaxFileBytes);
@@ -135,7 +135,7 @@ public sealed record LocalHostConfig(string ServerExecutable, string ServerConfi
 public sealed record AgentConfig(string Origin, string? DeviceId = null, string? DeviceKey = null,
     string? Ffmpeg = null, string? Data = null, string? CertificateSha256 = null, bool GdiCapture = false,
     LocalHostConfig? LocalHost = null, DeferredStationPairing? PendingPairing = null,
-    string? StationName = null, string? RoomName = null);
+    string? StationName = null, string? RoomName = null, string? PolicyUserSid = null);
 
 public static class Config
 {

@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Notifications;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
@@ -66,7 +65,6 @@ public partial class MainWindow
     private CompactStatusStrip strip = null!;
     private readonly LanTrafficMeter lanTraffic = new();
     private ManagementWindow? managementPage;
-    private WindowNotificationManager notifications = null!;
     private bool signedIn;
     private Size dashboardSize = new(1240, 780);
     private (bool Sharing, bool Frozen)? styledBroadcast;
@@ -106,7 +104,6 @@ public partial class MainWindow
         Put(frame, titleBar, 0);
         Put(frame, screen, 0, 1);
         Content = frame;
-        notifications = new WindowNotificationManager(this) { Position = NotificationPosition.BottomRight, MaxItems = 3 };
 
         Put(dashboard, sidebar, 0);
         var body = new Grid { RowDefinitions = new RowDefinitions("*,Auto") };
@@ -220,9 +217,7 @@ public partial class MainWindow
     }
 
     private void ShowFeedback(string message, bool warning = true) =>
-        notifications.Show(new Notification(warning ? "แจ้งเตือน" : ProductIdentity.Name, message,
-            warning ? NotificationType.Warning : NotificationType.Information,
-            TimeSpan.FromSeconds(warning ? 7 : 4)));
+        WindowFeedback.Show(this, message, warning);
 
     private Control IconFor(string icon, int size = 18) => DesktopTheme.Icon(icon, theme.Accent, size);
     private Button Button(string label, string icon, Action click, bool primary = false)

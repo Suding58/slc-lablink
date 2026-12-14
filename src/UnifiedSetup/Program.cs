@@ -85,7 +85,8 @@ internal static class Program
                         Installer.PublishInstalledReleases();
                         return 0;
                     case ["--check-readiness", "teacher" or "student", var path]:
-                        File.WriteAllText(path, JsonSerializer.Serialize(Installer.CheckReadiness(args[1], null, args[1] == "teacher")));
+                        File.WriteAllText(path, JsonSerializer.Serialize(Installer.CheckReadiness(args[1], null, args[1] == "teacher",
+                            checkInstallerElevation: true)));
                         return 0;
                     case ["--repair", "teacher" or "student"]:
                         if (args[1] == "student")

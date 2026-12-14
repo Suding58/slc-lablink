@@ -2,7 +2,8 @@ using System.Text.Json.Serialization;
 
 namespace Classroom.Client;
 
-public sealed record LanRelease(string Role, string Version, long Bytes, string Sha256, string? DisplayVersion = null)
+public sealed record LanRelease(string Role, string Version, long Bytes, string Sha256, string? DisplayVersion = null,
+    bool FullStation = false)
 {
     public const long MaxBytes = 500L * 1024 * 1024;
     [JsonIgnore] public string PublicVersion => DisplayVersion ?? Version;

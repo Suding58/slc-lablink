@@ -9,6 +9,7 @@
     <PackageReference Include="Avalonia.Desktop" Version="11.3.23" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.23" />
     <Compile Include="Theme/DesktopTheme.cs" />
+    <Compile Include="Theme/WindowFeedback.cs" />
     <Compile Include="Diagnostics/LanTrafficMeter.cs" />
     <AvaloniaResource Include="Theme/GlassInputs.axaml" Link="GlassInputs.axaml" />
     <ProjectReference Include="../Client/Classroom.Client.csproj" />

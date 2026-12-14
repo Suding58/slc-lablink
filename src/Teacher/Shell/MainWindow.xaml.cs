@@ -135,7 +135,7 @@ public partial class MainWindow : Window
             api.Token = result.Token;
             Password.Text = "";
             Password.RevealPassword = false;
-            notifications.CloseAll();
+            WindowFeedback.Clear(this);
             OpenPage("live");
             SetSignedIn(true);
             var enrollment = RefreshEnrollment();
@@ -146,7 +146,8 @@ public partial class MainWindow : Window
         catch (Exception error)
         {
             if (!closing && api.Token is not null) ClearSession();
-            if (!closing) ShowFeedback(Friendly(error));
+            if (!closing) ShowFeedback(error is HttpRequestException { StatusCode: HttpStatusCode.Unauthorized }
+                ? "ชื่อบัญชีหรือรหัสผ่านไม่ถูกต้อง" : Friendly(error));
         }
         finally { SignInButton.IsEnabled = true; }
     }
@@ -696,7 +697,7 @@ public partial class MainWindow : Window
         ClearChatSession();
         History.ItemsSource = null;
         StopHistory();
-        notifications.CloseAll();
+        WindowFeedback.Clear(this);
         SetSignedIn(false);
     }
 

@@ -220,7 +220,8 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
                     WindowsSessionTools: online && SessionInstance(station!.Pulse) is not null,
                     ClipboardTools: online && station!.Pulse.ClipboardTools,
                     LargeFileTransfers: online && station!.Pulse.LargeFileTransfers,
-                    ExtendedFileTransfers: online && station!.Pulse.ExtendedFileTransfers);
+                    ExtendedFileTransfers: online && station!.Pulse.ExtendedFileTransfers,
+                    WebIssue: online ? station!.Pulse.WebIssue : null);
             }).ToArray();
         }
     }

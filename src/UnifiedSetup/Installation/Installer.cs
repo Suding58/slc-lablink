@@ -466,7 +466,7 @@ internal static partial class Installer
 
     private static void RequireAdmin()
     {
-        if (!IsAdmin) throw new UnauthorizedAccessException("เปิดตัวติดตั้งด้วย Run as administrator สำหรับเครื่องผู้ดูแล");
+        if (!IsAdmin) throw new UnauthorizedAccessException("เปิดตัวติดตั้งด้วย Run as administrator");
     }
 
     internal static void WriteJson<T>(string path, T value)

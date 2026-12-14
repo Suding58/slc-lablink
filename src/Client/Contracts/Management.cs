@@ -143,8 +143,17 @@ public sealed record BrowserRules(AccessMode Mode, string[] Patterns, string? Re
     public static bool ValidRevision(string? revision) => revision is { Length: 64 } && revision.All(Uri.IsHexDigit);
 }
 public sealed record DeviceWebStatus(string Device, string Status);
-public sealed record DevicePolicyStatus(string Device, string Web, string Apps, DateTimeOffset? WebExpires = null);
-public sealed record FirewallReport(bool Applied, bool Failed);
+public enum WebPolicyIssue
+{
+    BrowserManaged, BrowserPermission, BrowserRegistry, FirewallDisabled, FirewallManaged,
+    FirewallController, FirewallPermission, FirewallRule, BrowserServiceUnavailable, BrowserAccountNotConfigured,
+    FilterDns, FilterBrowser, FilterEngine
+}
+public sealed record DevicePolicyStatus(string Device, string Web, string Apps, DateTimeOffset? WebExpires = null,
+    WebPolicyIssue? WebIssue = null);
+public sealed record FirewallReport(bool Applied, bool Failed, bool? RequestedBlock = null, WebPolicyIssue? Issue = null,
+    bool BrowserService = false, string? BrowserRevision = null, WebPolicyIssue? BrowserIssue = null,
+    string? FilterRevision = null);
 public enum DeviceAction
 {
     OpenWeb, OpenApp, Shutdown, Restart, Wake, SetVolume, AdjustVolume, SetMute, ReceiveFile, AllowGuest, SetWallpaper, SignOut,
@@ -179,7 +188,9 @@ public sealed record DeviceTask(Guid Id, DeviceAction Kind, string? Text, int? V
 public sealed record TaskReport(Guid Id, bool Success, string Message);
 public sealed record ActionResult(Guid Id, string Device, string Action, string Status, string Detail, DateTimeOffset Time,
     Guid? Batch = null);
-public sealed record StationManagement(AccessSettings Settings, DeviceTask[] Tasks, bool Listen, bool InventoryRequested = false, WebPolicyLease? WebLease = null);
+public sealed record StationManagement(AccessSettings Settings, DeviceTask[] Tasks, bool Listen, bool InventoryRequested = false,
+    WebPolicyLease? WebLease = null, Guid? WebLogRequest = null, bool ServiceWebPolicy = false,
+    string? ServiceBrowserWrittenRevision = null);
 public sealed record AudioFrame(long Id, int Rate, int Channels, byte[] Data);
 
 public static class ManagementLimits

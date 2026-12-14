@@ -72,12 +72,53 @@ internal static partial class Installer
             }
         }
 
+        private BundledFile[] StationSupport() =>
+            [SupportTool(GuardBundlePath), SupportTool(FirewallBundlePath), SupportTool(UpdateServiceBundlePath)];
+
+        public byte[] SupportBytes(string path)
+        {
+            using var bytes = new MemoryStream();
+            SupportTool(path).CopyTo(bytes);
+            return bytes.ToArray();
+        }
+
+        public void VerifyStation()
+        {
+            var signed = Classroom.Client.StationPackage.Verify(SupportBytes(SignatureBundlePath), SupportBytes(PublicKeyBundlePath));
+            if (signed.Build != BundleBuildVersion.ToString(3) || signed.Display != BundleVersion)
+                throw new InvalidDataException("รุ่นที่ลงลายเซ็นไม่ตรงกับตัวติดตั้ง");
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var file in Files("student").Concat(StationSupport()))
+            {
+                var name = Path.GetFileName(file.Path);
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                var buffer = new byte[128 * 1024];
+                foreach (var part in file.Parts)
+                {
+                    using var source = part.Open();
+                    int read;
+                    while ((read = source.Read(buffer)) > 0) hash.AppendData(buffer, 0, read);
+                }
+                if (!seen.Add(name) || !signed.Files.TryGetValue(name, out var digest) ||
+                    !Convert.ToHexString(hash.GetHashAndReset()).Equals(digest, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("ลายเซ็นไม่ตรงกับไฟล์ " + name);
+            }
+            if (seen.Count != signed.Files.Count) throw new InvalidDataException("ส่วนประกอบเครื่องผู้ใช้ไม่ครบ");
+        }
+
         public void WriteLanRelease(string role, string path)
         {
             using var target = ZipFile.Open(path, ZipArchiveMode.Create);
-            foreach (var file in Files(role))
+            var payload = Files(role).AsEnumerable();
+            if (role == "student")
             {
-                var entry = target.CreateEntry(file.Path, CompressionLevel.Fastest);
+                VerifyStation();
+                payload = payload.Concat(StationSupport()).Append(SupportTool(SignatureBundlePath));
+            }
+            foreach (var file in payload)
+            {
+                var relative = role == "student" && file.Path.Contains('/') ? "support/" + Path.GetFileName(file.Path) : file.Path;
+                var entry = target.CreateEntry(relative, CompressionLevel.Fastest);
                 entry.LastWriteTime = file.Parts[0].LastWriteTime;
                 using var output = entry.Open();
                 file.CopyTo(output);

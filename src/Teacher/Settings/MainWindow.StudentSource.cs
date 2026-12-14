@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 using Classroom.Client;
 using static Classroom.Desktop.DesktopTheme;
+using Classroom.Desktop;
 
 namespace Classroom.Teacher;
 
@@ -96,16 +97,16 @@ public partial class MainWindow
             }
             catch (HttpRequestException error)
             {
-                feedback.Text = error.StatusCode switch
+                WindowFeedback.Show(dialog, error.StatusCode switch
                 {
                     HttpStatusCode.BadRequest => invalid,
                     HttpStatusCode.RequestEntityTooLarge => "ไฟล์ใหญ่กว่า 8 MiB",
                     HttpStatusCode.NotFound when success.Length == 0 => "อัปเดตเครื่องผู้ดูแลเป็นรุ่นที่รองรับการตั้งค่าแหล่งข้อมูล",
                     _ => "ติดต่อเซิร์ฟเวอร์เพื่อจัดการแหล่งข้อมูลไม่สำเร็จ"
-                };
+                });
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException)
-            { feedback.Text = "เปิดไฟล์หรือดำเนินการไม่สำเร็จ ลองอีกครั้ง"; }
+            { WindowFeedback.Show(dialog, "เปิดไฟล์หรือดำเนินการไม่สำเร็จ ลองอีกครั้ง"); }
             finally { Busy(false); }
         }
 
@@ -144,7 +145,7 @@ public partial class MainWindow
                 feedback.Text = "บันทึกเทมเพลต CSV แล้ว";
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            { feedback.Text = "บันทึกเทมเพลตไม่สำเร็จ ลองเลือกโฟลเดอร์อื่น"; }
+            { WindowFeedback.Show(dialog, "บันทึกเทมเพลตไม่สำเร็จ ลองเลือกโฟลเดอร์อื่น"); }
             finally { Busy(false); }
         };
         import.Click += async (_, _) =>
@@ -161,7 +162,7 @@ public partial class MainWindow
             {
                 ".csv" => "csv", ".json" => "json", ".sqlite" or ".sqlite3" or ".db" => "sqlite", _ => null
             };
-            if (format is null) { feedback.Text = "เลือกไฟล์ CSV, JSON หรือ SQLite"; return; }
+            if (format is null) { WindowFeedback.Show(dialog, "เลือกไฟล์ CSV, JSON หรือ SQLite"); return; }
             await Run(async () =>
             {
                 await using var stream = await file.OpenReadAsync();

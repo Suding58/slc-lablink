@@ -144,6 +144,9 @@ internal static partial class Installer
         bool deferStart = false, bool remoteStudent = false)
     {
         if (role == "teacher") RequireAdmin();
+        if (role == "student" && (!release.FullStation ||
+            !File.Exists(Path.Combine(StationPackage.Root, StationPackage.Key))))
+            throw new InvalidOperationException("ต้องติดตั้ง Update Service และเผยแพร่ชุดอัปเดตแบบลงลายเซ็นก่อน");
         var root = RootFor(role);
         RecoverBeforeStaging(role, root, report);
         var installed = InstalledVersion(role) ?? throw new InvalidOperationException($"ยังไม่มีการติดตั้งจาก {ProductIdentity.Setup}");
@@ -203,7 +206,10 @@ internal static partial class Installer
                 using (var archive = new System.IO.Compression.ZipArchive(contents, System.IO.Compression.ZipArchiveMode.Read, true))
                     RequireSpace(root, archive.Entries.Sum(entry => entry.Length) + InstallationBuffer);
                 contents.Position = 0;
-                Extract(contents, staging);
+                if (role == "student")
+                    StationServiceUpdate.ExtractVerified(contents, staging, release,
+                        File.ReadAllBytes(Path.Combine(StationPackage.Root, StationPackage.Key)));
+                else Extract(contents, staging);
             }
             var target = ExecutableFor(role, staging);
             var candidateAssembly = ProgramAssembly(role, target);
@@ -214,6 +220,7 @@ internal static partial class Installer
 
             using var teacherOperation = role == "teacher" ? AcquireTeacherMaintenance() : null;
             using var maintenance = role == "student" ? AcquireStudentMaintenance() : null;
+            bool restartPrevious = false;
             try
             {
 
@@ -223,18 +230,50 @@ internal static partial class Installer
                 report(new(61, "กำลังเปลี่ยนรุ่นและเก็บค่าของเครื่องเดิม"));
                 cleanupWarning = PublishApp(role, root, staging, () =>
                     {
-                        if (role == "student" && deferStart) StopStudentSupervisor();
+                        if (role == "student")
+                        {
+                            restartPrevious = true;
+                            StopStudentSupervisor();
+                        }
                         StopInstalledApp(role, root, detail => report(new(61, detail)));
                     },
                     () =>
                     {
                         report(new(73, "กำลังทดสอบเปิดโปรแกรมเบื้องหลัง"));
                         VerifyAppStartup(role, ExecutableFor(role, App(root)));
-                        if (role == "student") RegisterStudentGuard(keepProgram: remoteStudent);
+                        if (role == "student") RegisterStudentGuard(keepProgram: true);
                         else EnableTeacherDiscovery();
                         report(new(87, "กำลังตรวจทางลัดโปรแกรม"));
                         shortcutWarning = UpdateShortcuts(role);
+                        if (role == "student")
+                        {
+                            report(new(89, "กำลังอัปเดตตัวช่วยเริ่มระบบและบริการ Windows"));
+                            var support = Path.Combine(App(root), StationServiceUpdate.Support);
+                            var guard = Path.Combine(root, StationPackage.Supervisor);
+                            var backup = Path.Combine(support, "supervisor.previous");
+                            File.Replace(Path.Combine(support, StationPackage.Supervisor), guard, backup);
+                            try { StationServiceUpdate.Commit(support).GetAwaiter().GetResult(); }
+                            catch
+                            {
+                                File.Replace(backup, guard, null);
+                                throw;
+                            }
+                            restartPrevious = false;
+                        }
                     }, reportRestoration: true);
+                if (role == "student")
+                {
+                    var support = Path.Combine(App(root), StationServiceUpdate.Support);
+                    try
+                    {
+                        EnsureInstallPathIsLocal(support);
+                        foreach (var name in StationPackage.MachineFiles.Append(StationPackage.Inventory).Append("supervisor.previous"))
+                            File.Delete(Path.Combine(support, name));
+                        Directory.Delete(support);
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    { cleanupWarning = CombineCleanupWarnings(cleanupWarning, "ลบไฟล์สำรองของบริการไม่ครบ"); }
+                }
                 if (role == "student")
                     cleanupWarning = CombineCleanupWarnings(cleanupWarning,
                         RetireStandaloneStudent(App(root), detail => report(new(91, detail))));
@@ -244,6 +283,11 @@ internal static partial class Installer
             finally
             {
                 maintenance?.ReleaseMutex();
+                if (restartPrevious && !deferStart)
+                {
+                    try { StartStudentSupervisor(); }
+                    catch (Exception error) { new RuntimeJournal("Student", "updater").Write("rollback_restart_failed", error: error); }
+                }
             }
             if (role == "student")
             {

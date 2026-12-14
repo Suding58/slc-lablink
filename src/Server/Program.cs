@@ -252,7 +252,14 @@ teacher.MapPost("/tools/action", async (ActionRequest request, Management tools,
                 await hub.Clients.Group(StationsHub.Group(device, binding)).SendAsync("stationToolsChanged", stop);
     return result;
 });
-teacher.MapPost("/tools/policy", (PolicyRequest request, Management tools) => tools.SetPolicy(request));
+teacher.MapPost("/tools/policy", async (PolicyRequest request, Management tools, IHubContext<StationsHub> hub) =>
+{
+    var result = tools.SetPolicy(request);
+    if (result is IStatusCodeHttpResult { StatusCode: 204 })
+        await hub.Clients.Groups(request.Devices.Select(device => pairings.Credential(device) is { } binding
+            ? StationsHub.Group(device, binding) : null).OfType<string>().ToArray()).SendAsync("stationToolsChanged");
+    return result;
+});
 teacher.MapPost("/tools/wake-mac/{device}", (string device, SetStationWakeMac input) =>
 {
     if (input.Mac?.Length > 32) return Results.BadRequest();
@@ -269,6 +276,16 @@ teacher.MapGet("/tools/update-release", () => LanReleases.Current("student") is 
     ? Results.Ok(release) : Results.NotFound());
 teacher.MapGet("/tools/web-status", (Management tools) => tools.WebStatuses());
 teacher.MapGet("/tools/policy-status", (Management tools) => tools.PolicyStatuses());
+teacher.MapPost("/tools/web-log/{device}", (string device, HttpContext context, Management tools) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return tools.RequestWebLog(device);
+});
+teacher.MapGet("/tools/web-log/{device}/{request:guid}", (string device, Guid request, HttpContext context, Management tools) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    return tools.ReadWebLog(device, request);
+});
 teacher.MapGet("/tools/inventory/{device}", (string device, Management tools) => tools.Inventory(device));
 teacher.MapGet("/tools/audio/{device}", (string device, long after, ClaimsPrincipal principal, Management tools) =>
     tools.ReadAudio(Credential(principal), device, after));
@@ -369,11 +386,20 @@ station.MapGet("/broadcast-snapshot/{id:guid}", (Guid id, HttpContext context, R
 station.MapPost("/screen-notices/report", (ScreenNoticeReceipt[] receipts, ClaimsPrincipal principal, ScreenNoticeStore notices) =>
     notices.Report(Identity(principal), Credential(principal), receipts));
 station.MapGet("/tools", (ClaimsPrincipal principal, Management tools) => tools.Take(Identity(principal)));
+station.MapPost("/tools/web-log", (WebLogReport report, ClaimsPrincipal principal, Management tools) =>
+    tools.ReportWebLog(Identity(principal), report));
 station.MapGet("/firewall/lease", (ClaimsPrincipal principal, Management tools) => tools.FirewallPolicy(Identity(principal)));
+station.MapGet("/firewall/changed/{since:guid}", (Guid since, ClaimsPrincipal principal, Management tools, CancellationToken stop) =>
+    tools.WaitForWebChange(Identity(principal), since, stop));
 station.MapGet("/firewall", (ClaimsPrincipal principal, Management tools) =>
     tools.Policy(Identity(principal)).Effective().Web == AccessMode.BlockAll);
 station.MapPost("/firewall", (FirewallReport report, ClaimsPrincipal principal, Management tools) =>
 {
+    if (report.Issue is { } issue && !Enum.IsDefined(issue) ||
+        report.FilterRevision is not null && (!report.BrowserService || !BrowserRules.ValidRevision(report.FilterRevision)) ||
+        report.BrowserIssue is { } browserIssue && !Enum.IsDefined(browserIssue) ||
+        report.BrowserRevision is not null && (!report.BrowserService || !BrowserRules.ValidRevision(report.BrowserRevision)))
+        return Results.BadRequest();
     tools.ReportFirewall(Identity(principal), report);
     return Results.NoContent();
 });
@@ -392,6 +418,7 @@ station.MapPost("/pulse", (StudentPulse pulse, HttpContext context, Room room, A
 {
     if (pulse.SessionId is { Length: > 40 } || pulse.VideoError is { Length: > 180 } ||
         pulse.WebRevision is not null && !BrowserRules.ValidRevision(pulse.WebRevision) ||
+        pulse.WebIssue is { } issue && !Enum.IsDefined(issue) ||
         pulse.AppPolicyRevision is not null && !BrowserRules.ValidRevision(pulse.AppPolicyRevision) ||
         (pulse.AppliedLocks & ~StationLocks.All) != 0 || !Enum.IsDefined(pulse.Entry) ||
         pulse.OutputVolume is < 0 or > 100 || pulse.Version is { } build && !build.IsValid() || !Enum.IsDefined(pulse.PowerBlock) ||

@@ -20,6 +20,25 @@ internal sealed class ForegroundEvents : IDisposable
     public bool Available => hook != nint.Zero;
     public static string? Current() => ProcessName(GetForegroundWindow());
     public static nint ForegroundWindow() => GetForegroundWindow();
+    public static bool VisibleWindow(nint window) => window != 0 && IsWindowVisible(window) && !IsIconic(window);
+
+    public static Rectangle BrowserContent(nint window)
+    {
+        var origin = Point.Empty;
+        if (window == 0 || window != GetForegroundWindow() || IsIconic(window) ||
+            !GetClientRect(window, out var rect) || !ClientToScreen(window, ref origin)) return Rectangle.Empty;
+        var client = new Rectangle(origin.X, origin.Y, rect.Right, rect.Bottom);
+        // In F11 the whole client is web content. Otherwise leave the tabs
+        // and address bar accessible so a permitted site can be selected.
+        if (client != Screen.FromHandle(window).Bounds)
+        {
+            var header = (int)(Math.Max(96u, GetDpiForWindow(window)) * 84 / 96);
+            client.Y += header;
+            client.Height -= header;
+        }
+        return client.Width > 0 && client.Height > 0 ? client : Rectangle.Empty;
+    }
+
     public static Screen CurrentScreen()
     {
         var window = GetForegroundWindow();
@@ -61,6 +80,18 @@ internal sealed class ForegroundEvents : IDisposable
     private static extern uint GetWindowThreadProcessId(nint window, out uint pid);
     [DllImport("user32.dll")]
     private static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsIconic(nint window);
+    [DllImport("user32.dll")]
+    private static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetClientRect(nint window, out Rectangle rect);
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(nint window, ref Point origin);
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint window);
 }
 
 internal static class DesktopInput

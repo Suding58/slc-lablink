@@ -217,7 +217,7 @@ public partial class ManagementWindow : UserControl, IDisposable
     {
         if (sender is not Button { Tag: string tag } || !Enum.TryParse<DeviceAction>(tag, out var kind)) return;
         var targets = Selected();
-        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
+        if (targets.Length == 0) { WindowFeedback.Show(this, "เลือกเครื่องผู้ใช้ก่อน"); return; }
         if (kind == DeviceAction.Wake)
         {
             if (targets is [{ WakeSupported: false } missing]) await ConfigureWakeMac(missing);
@@ -233,7 +233,7 @@ public partial class ManagementWindow : UserControl, IDisposable
     private async void OnCancelPower(object sender, RoutedEventArgs e)
     {
         var targets = Selected();
-        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องที่ต้องการยกเลิกก่อน"; return; }
+        if (targets.Length == 0) { WindowFeedback.Show(this, "เลือกเครื่องที่ต้องการยกเลิกก่อน"); return; }
         await SendPower(targets, null, 0);
     }
 
@@ -283,13 +283,13 @@ public partial class ManagementWindow : UserControl, IDisposable
             Feedback.Text = $"บันทึกค่า Wake-on-LAN ของ {desk.Name} แล้ว";
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
-        { if (active) Feedback.Text = "บันทึก MAC ไม่สำเร็จ ตรวจการเชื่อมต่อและการจับคู่ของเครื่อง"; }
+        { if (active) WindowFeedback.Show(this, "บันทึก MAC ไม่สำเร็จ ตรวจการเชื่อมต่อและการจับคู่ของเครื่อง"); }
     }
 
     private async void OnForceCloseOpenApps(object sender, RoutedEventArgs e)
     {
         var targets = Selected();
-        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
+        if (targets.Length == 0) { WindowFeedback.Show(this, "เลือกเครื่องผู้ใช้ก่อน"); return; }
         var message = $"บังคับปิดโปรแกรมที่ยังเปิดอยู่บน {targets.Length} เครื่องหรือไม่ งานที่ยังไม่ได้บันทึกอาจหาย";
         if (!await Confirm(message, "บังคับปิดโปรแกรม")) return;
         if (active) await Send(DeviceAction.ForceCloseOpenApps, targets, null, null);
@@ -298,14 +298,14 @@ public partial class ManagementWindow : UserControl, IDisposable
     private async void OnShowDesktop(object sender, RoutedEventArgs e)
     {
         var targets = Selected();
-        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
+        if (targets.Length == 0) { WindowFeedback.Show(this, "เลือกเครื่องผู้ใช้ก่อน"); return; }
         await Send(DeviceAction.ShowDesktop, targets, null, null);
     }
 
     private async void OnUpdateProgram(object sender, RoutedEventArgs e)
     {
         var targets = Selected().OrderBy(desk => desk.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(desk => desk.Id).ToArray();
-        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องที่จะอัปเดตก่อน"; return; }
+        if (targets.Length == 0) { WindowFeedback.Show(this, "เลือกเครื่องที่จะอัปเดตก่อน"); return; }
         LanRelease release;
         var updateButton = sender as Button;
         if (updateButton is not null) updateButton.IsEnabled = false;
@@ -316,9 +316,9 @@ public partial class ManagementWindow : UserControl, IDisposable
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException or
             System.Text.Json.JsonException)
         {
-            if (active) Feedback.Text = error is HttpRequestException { StatusCode: HttpStatusCode.NotFound }
+            if (active) WindowFeedback.Show(this, error is HttpRequestException { StatusCode: HttpStatusCode.NotFound }
                 ? "ไม่พบชุดอัปเดต LAN · เปิดตัวติดตั้งบนเครื่องผู้ดูแลแล้วเผยแพร่ชุดอัปเดตจากไฟล์นี้"
-                : "ตรวจชุดอัปเดต LAN ไม่สำเร็จ กรุณาลองอีกครั้ง";
+                : "ตรวจชุดอัปเดต LAN ไม่สำเร็จ กรุณาลองอีกครั้ง");
             return;
         }
         finally { if (updateButton is not null) updateButton.IsEnabled = true; }
@@ -326,7 +326,7 @@ public partial class ManagementWindow : UserControl, IDisposable
         var administratorBuild = typeof(ManagementWindow).Assembly.GetName().Version!.ToString(3);
         if (!release.IsValid("student") || Version.Parse(release.Version) < Version.Parse(administratorBuild))
         {
-            Feedback.Text = $"ชุด LAN v{release.PublicVersion} บิลด์ {release.Version} เก่ากว่าเครื่องผู้ดูแล · เผยแพร่จากตัวติดตั้งรุ่นปัจจุบันก่อน";
+            WindowFeedback.Show(this, $"ชุด LAN v{release.PublicVersion} บิลด์ {release.Version} เก่ากว่าเครื่องผู้ดูแล · เผยแพร่จากตัวติดตั้งรุ่นปัจจุบันก่อน");
             return;
         }
 
@@ -345,6 +345,8 @@ public partial class ManagementWindow : UserControl, IDisposable
             Content = DesktopTheme.Box(theme.Surface, DesktopTheme.Column(12,
                 theme.Text(title, 22, bold: true),
                 theme.Text($"ชุดที่จะส่ง v{release.PublicVersion} · บิลด์ {release.Version}", 15, theme.Muted),
+                theme.Text(release.FullStation ? "ครบชุด · โปรแกรม ตัวช่วยเริ่มระบบ และบริการ Windows" :
+                    "ชุดเดิม · อัปเดตเฉพาะโปรแกรมผู้ใช้", 14, theme.Muted),
                 theme.Text($"เลือก {targets.Length} เครื่อง โปรแกรมบนเครื่องผู้ใช้จะเปิดใหม่หลังติดตั้ง"),
                 DesktopTheme.Column(3, sequential, theme.Text("รอผลของเครื่องก่อนหน้า แล้วส่งคิวตามลำดับรายชื่อ", 13, theme.Muted)),
                 DesktopTheme.Column(3, parallel, theme.Text("ให้เครื่องในชุดนี้ดาวน์โหลดและติดตั้งในเวลาเดียวกัน", 13, theme.Muted)),
@@ -373,7 +375,7 @@ public partial class ManagementWindow : UserControl, IDisposable
                 $"กำลังนับถอยหลัง {count} เครื่อง · งดส่งคำสั่ง {blocked} เครื่อง";
         }
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
-        { Feedback.Text = "ส่งคำสั่งไม่ได้ ตรวจการเชื่อมต่อแล้วลองอีกครั้ง"; }
+        { WindowFeedback.Show(this, "ส่งคำสั่งไม่ได้ ตรวจการเชื่อมต่อแล้วลองอีกครั้ง"); }
     }
 
     private bool readingPower;
@@ -419,7 +421,7 @@ public partial class ManagementWindow : UserControl, IDisposable
     {
         if (sender is not Button { Tag: string tag } || !Enum.TryParse<DeviceAction>(tag, out var kind)) return;
         var targets = Selected();
-        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
+        if (targets.Length == 0) { WindowFeedback.Show(this, "เลือกเครื่องผู้ใช้ก่อน"); return; }
         var prompt = kind == DeviceAction.SignOut
             ? $"ให้ {targets.Length} เครื่องออกจากระบบ {ProductIdentity.Name} และกลับไปหน้าใส่เลขประจำตัวหรือไม่"
             : $"อนุญาตให้ {targets.Length} เครื่องเข้าใช้งานโดยไม่ระบุเลขประจำตัวหรือไม่";
@@ -432,7 +434,7 @@ public partial class ManagementWindow : UserControl, IDisposable
         if (sender is not Button { Tag: string tag } || !Enum.TryParse<DeviceAction>(tag, out var kind) ||
             kind is not (DeviceAction.DisconnectWindowsSession or DeviceAction.LogOffWindowsSession)) return;
         var targets = Selected();
-        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
+        if (targets.Length == 0) { WindowFeedback.Show(this, "เลือกเครื่องผู้ใช้ก่อน"); return; }
         var prompt = kind == DeviceAction.DisconnectWindowsSession
             ? $"ตัดการเชื่อมต่อเซสชัน Windows ของเครื่องที่เลือก {targets.Length} เครื่องหรือไม่ ผู้ใช้สามารถเชื่อมต่อกลับมายังเซสชันเดิมได้ตามนโยบาย Windows"
             : $"ออกจาก Windows ของเครื่องที่เลือก {targets.Length} เครื่องหรือไม่ โปรแกรมในเซสชันจะปิดและงานที่ยังไม่ได้บันทึกอาจสูญหาย";
@@ -464,7 +466,7 @@ public partial class ManagementWindow : UserControl, IDisposable
     private async Task Send(DeviceAction kind, Desk[] targets, string? text, int? value, LanUpdateMode? updateMode = null,
         string? expectedUpdateBuild = null)
     {
-        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
+        if (targets.Length == 0) { WindowFeedback.Show(this, "เลือกเครื่องผู้ใช้ก่อน"); return; }
         await Request(() => api.Post("api/teacher/tools/action",
             new ActionRequest(targets.Select(desk => desk.Id).ToArray(), kind, text, value,
                 UpdateMode: updateMode, ExpectedUpdateBuild: expectedUpdateBuild), lifetime.Token),
@@ -476,7 +478,7 @@ public partial class ManagementWindow : UserControl, IDisposable
     private async void OnSendFile(object sender, RoutedEventArgs e)
     {
         var targets = Selected();
-        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
+        if (targets.Length == 0) { WindowFeedback.Show(this, "เลือกเครื่องผู้ใช้ก่อน"); return; }
         var picker = (await OwnerWindow.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "เลือกไฟล์ที่จะส่ง" })).FirstOrDefault();
         if (picker is null) return;
         var inventories = await ReadInventories(targets);
@@ -489,7 +491,7 @@ public partial class ManagementWindow : UserControl, IDisposable
     private async void OnSetWallpaper(object sender, RoutedEventArgs e)
     {
         var targets = Selected();
-        if (targets.Length == 0) { Feedback.Text = "เลือกเครื่องผู้ใช้ก่อน"; return; }
+        if (targets.Length == 0) { WindowFeedback.Show(this, "เลือกเครื่องผู้ใช้ก่อน"); return; }
         var picker = (await OwnerWindow.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "เลือกรูปพื้นหลัง Desktop",
@@ -498,7 +500,7 @@ public partial class ManagementWindow : UserControl, IDisposable
         if (picker is null) return;
         if (!ManagementLimits.ValidWallpaper(picker.Name))
         {
-            Feedback.Text = "เลือกไฟล์ JPG, PNG หรือ BMP";
+            WindowFeedback.Show(this, "เลือกไฟล์ JPG, PNG หรือ BMP");
             return;
         }
         await UploadAsset("wallpaper", picker, targets, null, "ส่งรูปพื้นหลังแล้ว ดูผลรายเครื่องในตาราง");
@@ -611,17 +613,17 @@ public partial class ManagementWindow : UserControl, IDisposable
         }
         catch (HttpRequestException error)
         {
-            if (active) Feedback.Text = error.StatusCode switch
+            if (active) WindowFeedback.Show(this, error.StatusCode switch
             {
                 HttpStatusCode.InsufficientStorage => "พื้นที่สำหรับพักไฟล์บนเครื่องผู้ดูแลไม่พอ",
                 HttpStatusCode.TooManyRequests => "คิวคำสั่งเต็ม ลองอีกครั้งหลังคำสั่งก่อนหน้าเสร็จ",
                 HttpStatusCode.Conflict when conflictMessage is not null => conflictMessage,
                 _ => "เซิร์ฟเวอร์ยังไม่พร้อมหรือปฏิเสธคำสั่ง"
-            };
+            });
         }
-        catch (IOException error) { if (active) Feedback.Text = error.Message; }
-        catch (OperationCanceledException) { if (active) Feedback.Text = "การส่งคำสั่งหมดเวลา"; }
-        catch (UnauthorizedAccessException) { if (active) Feedback.Text = "เปิดไฟล์ที่เลือกไม่ได้"; }
+        catch (IOException error) { if (active) WindowFeedback.Show(this, error.Message); }
+        catch (OperationCanceledException) { if (active) WindowFeedback.Show(this, "การส่งคำสั่งหมดเวลา"); }
+        catch (UnauthorizedAccessException) { if (active) WindowFeedback.Show(this, "เปิดไฟล์ที่เลือกไม่ได้"); }
     }
 
     private async Task ReadResults()

@@ -10,6 +10,7 @@
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <Compile Include="..\Desktop\Interop\PlayerBridge.cs" Link="PlayerBridge.cs" />
     <EmbeddedResource Include="../Branding/SLC-LabLink.ico" LogicalName="SLC-LabLink.ico" />
+    <EmbeddedResource Include="Notices/WebBlock.html" LogicalName="SLC.WebBlock.html" />
     <EmbeddedResource Include="../Branding/SLC-LabLink-Sharing.ico" LogicalName="SLC-LabLink-Sharing.ico" />
     <EmbeddedResource Include="../Branding/SLC-LabLink-Control.ico" LogicalName="SLC-LabLink-Control.ico" />
   </ItemGroup>

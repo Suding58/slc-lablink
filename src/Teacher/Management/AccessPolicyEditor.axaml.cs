@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Classroom.Client;
+using Classroom.Desktop;
 
 namespace Classroom.Teacher;
 
@@ -106,8 +107,7 @@ public partial class AccessPolicyEditor : UserControl
 
     internal void ShowError(string? message)
     {
-        RuleError.Text = message;
-        RuleError.IsVisible = !string.IsNullOrEmpty(message);
+        if (!string.IsNullOrEmpty(message)) WindowFeedback.Show(this, message);
     }
 
     internal void ClearEntry()

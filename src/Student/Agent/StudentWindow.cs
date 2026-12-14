@@ -34,6 +34,7 @@ internal sealed class StudentWindow : Form
     private readonly HubConnection hub;
     private readonly CancellationTokenSource lifetime = new();
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1100 };
+    private readonly System.Windows.Forms.Timer webTimer = new() { Interval = 200 };
     private readonly System.Windows.Forms.Timer fallbackTimer = new() { Interval = PreviewFallbackInterval };
     private readonly System.Windows.Forms.Timer cursorTimer = new() { Interval = 33 };
     private ScreenCursor? lastCursor;
@@ -51,7 +52,9 @@ internal sealed class StudentWindow : Form
     private bool monitoringActive;
     private readonly NotifyIcon tray;
     private readonly ClassroomLocks classroomLocks = new();
-    private readonly WebRestrictionNotice webNotice = new();
+    private readonly WebRestrictionNotice webNotice;
+    private BlockNoticeSite? blockSite;
+    private long siteRetryAt;
     private readonly ScreenNoticeDisplay screenNotices;
     private readonly StationTools tools;
     private bool guest;
@@ -74,6 +77,7 @@ internal sealed class StudentWindow : Form
     private string? lastApp;
     private string? lastDomain;
     private readonly BrowserDomains browserDomains = new();
+    private (nint Window, BrowserAddress Address)? observedWebsite;
     private bool readingDomain;
     private bool control;
     private bool occupied;
@@ -108,7 +112,8 @@ internal sealed class StudentWindow : Form
         var storage = config.Data ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "ClassroomMvp", config.DeviceId!);
         outbox = new Outbox(storage);
-        tools = new StationTools(api, storage, NotifyFromTeacher, ReviewPolicies, SetAudioNotice, GrantGuest, SignOutFromTeacher,
+        webNotice = new WebRestrictionNotice(Path.Combine(storage, "web-notice"));
+        tools = new StationTools(api, storage, NotifyFromTeacher, PolicyChanged, SetAudioNotice, GrantGuest, SignOutFromTeacher,
             windowsSessionInstance,
             () => !desktopLocked && !Waiting && !classroomLocks.Applied.HasFlag(StationLocks.Screen) &&
                 wantedMedia is not { Broadcast: true, BroadcastFullScreen: true });
@@ -190,6 +195,13 @@ internal sealed class StudentWindow : Form
         {
             if (!ending) _ = tools.Refresh(desktopLocked, lifetime.Token, expedited: true);
         }));
+        webTimer.Tick += (_, _) =>
+        {
+            var name = ForegroundEvents.Current();
+            ReviewWebPolicy(name);
+            if (tools.Access.Web != AccessMode.Open && BrowserDomains.BlockAllTarget(name))
+                _ = SampleActivity();
+        };
         timer.Tick += (_, _) =>
         {
             classroomLocks.Expire();
@@ -198,7 +210,6 @@ internal sealed class StudentWindow : Form
             if (DateTimeOffset.UtcNow - lastServerPulse > ConnectionGrace) StopMedia();
             ReviewEntry(takeFocus: true);
             _ = SampleActivity();
-            if (tools.Access.Web != AccessMode.Open) ReviewWebPolicy(ForegroundEvents.Current());
             _ = Pulse();
         };
         fallbackTimer.Tick += (_, _) => _ = SendFallbackFrame();
@@ -220,8 +231,14 @@ internal sealed class StudentWindow : Form
         }
         foreground = new ForegroundEvents(name =>
         {
+            observedWebsite = null;
             if (Waiting) ReviewEntry(takeFocus: true);
-            else ReviewPolicies(name);
+            else
+            {
+                ReviewPolicies(name);
+                if (tools.Access.Web != AccessMode.Open && BrowserDomains.BlockAllTarget(name))
+                    _ = SampleActivity();
+            }
             if (Waiting || desktopLocked || string.Equals(name, lastApp, StringComparison.OrdinalIgnoreCase)) return;
             lastApp = name;
             Record("app", name);
@@ -499,10 +516,12 @@ internal sealed class StudentWindow : Form
                         ProductIdentity.DisplayVersion(typeof(StudentWindow).Assembly),
                         typeof(StudentWindow).Assembly.GetName().Version!.ToString(3),
                         StationTools.CanUpdate && api.Origin.Scheme == "https" &&
-                            config.CertificateSha256 is { } pin && TlsPin.Valid(pin)), DetectedWakeMac: detectedWakeMac,
+                            config.CertificateSha256 is { } pin && TlsPin.Valid(pin),
+                        File.Exists(Path.Combine(StationPackage.Root, StationPackage.Key)) &&
+                        File.Exists(Path.Combine(StationPackage.Root, StationPackage.ServiceExe))), DetectedWakeMac: detectedWakeMac,
                     DesktopUnavailable: !desktopAvailable, DesktopActions: true, PowerBlock: powerBlock,
                     WindowsSessionInstance: desktopAvailable && windowsSessionAvailable ? windowsSessionInstance : null,
-                    ClipboardTools: true, LargeFileTransfers: true, ExtendedFileTransfers: true),
+                    ClipboardTools: true, LargeFileTransfers: true, ExtendedFileTransfers: true, WebIssue: tools.NativeWebIssue),
                 lifetime.Token);
             if (ending) return;
             responseMilliseconds = (int)Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
@@ -778,7 +797,8 @@ internal sealed class StudentWindow : Form
             lastApp = process;
             Record("app", process);
         }
-        if (!BrowserDomains.Supported(process))
+        var logWeb = BrowserDomains.Supported(process);
+        if (!logWeb && (tools.Access.Web == AccessMode.Open || !BrowserDomains.BlockAllTarget(process)))
         {
             if (process is not null) lastDomain = null;
             return;
@@ -789,13 +809,29 @@ internal sealed class StudentWindow : Form
         readingDomain = true;
         try
         {
-            var domain = await Task.Run(() => browserDomains.Read(window), lifetime.Token);
+            var previous = observedWebsite is { } site && site.Window == window ? site.Address : null;
+            var filtering = tools.Access.Web != AccessMode.Open;
+            var address = await Task.Run(() => browserDomains.Read(window, previous, filtering), lifetime.Token);
             if (!ending && !Waiting && !desktopLocked && revision == entryRevision &&
-                ForegroundEvents.ForegroundWindow() == window && domain is not null &&
-                !string.Equals(domain, lastDomain, StringComparison.OrdinalIgnoreCase))
+                ForegroundEvents.ForegroundWindow() == window)
             {
-                lastDomain = domain;
-                Record("web", domain);
+                observedWebsite = address is null ? null : (window, address);
+                ReviewWebPolicy(process);
+                if (blockSite?.IsNotice(address) == true) return;
+                if (logWeb && address is not null && !string.Equals(address.Domain, lastDomain, StringComparison.OrdinalIgnoreCase))
+                {
+                    lastDomain = address.Domain;
+                    Record("web", address.Domain);
+                }
+                var policy = tools.Access;
+                if (address != null && policy.Web != AccessMode.Open && CanShowWebNotice &&
+                    BrowserDomains.CanNavigate(process) && address.IsRestricted(policy) &&
+                    EnsureBlockSite(policy) is { } siteHost)
+                {
+                    await Task.Run(() => browserDomains.TryRedirect(window, address, policy, siteHost,
+                        () => !lifetime.IsCancellationRequested && !ending && !desktopLocked && !Waiting &&
+                            revision == entryRevision && ReferenceEquals(policy, tools.Access)), lifetime.Token);
+                }
             }
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -895,7 +931,11 @@ internal sealed class StudentWindow : Form
         if (clearPolicies || desktopLocked || ending || !classroomLocks.Timed) classroomLocks.Release();
         tools.Suspend(clearPolicies);
         if (clearPolicies || desktopLocked || ending) DismissRestrictedApp();
-        if (clearPolicies || desktopLocked || ending) webNotice.Hide();
+        if (clearPolicies || desktopLocked || ending)
+        {
+            observedWebsite = null;
+            webNotice.Hide();
+        }
         if (clearPolicies || ending) screenNotices.Clear();
         else if (desktopLocked || Waiting) screenNotices.Hide();
         if (publisher.Mode != "off") publisher.Stop();
@@ -914,6 +954,30 @@ internal sealed class StudentWindow : Form
 
     private void ReviewPolicies() => ReviewPolicies(ForegroundEvents.Current());
 
+    private void PolicyChanged()
+    {
+        blockSite?.Update(tools.Access);
+        ReviewPolicies();
+        if (!ending && tools.Access.Web != AccessMode.Open)
+            _ = SampleActivity();
+    }
+
+    private BlockNoticeSite? EnsureBlockSite(AccessSettings policy)
+    {
+        if (blockSite != null || Environment.TickCount64 < siteRetryAt) return blockSite;
+        try { return blockSite = new BlockNoticeSite(policy); }
+        catch (System.Net.Sockets.SocketException error)
+        {
+            siteRetryAt = Environment.TickCount64 + 15_000;
+            Program.Journal.Write("web_notice_listener_failed", error: error);
+            return null;
+        }
+    }
+
+    private bool CanShowWebNotice => !Waiting && !desktopLocked && restrictedApp is null &&
+        !classroomLocks.Applied.HasFlag(StationLocks.Screen) &&
+        !(broadcast is { IsDisposed: false } && wantedMedia?.BroadcastFullScreen == true);
+
     private void ReviewPolicies(string? name)
     {
         ReviewAppPolicy(name);
@@ -922,15 +986,25 @@ internal sealed class StudentWindow : Form
 
     private void ReviewWebPolicy(string? name)
     {
-        if (Waiting || ending || desktopLocked || restrictedApp is not null ||
-            classroomLocks.Applied.HasFlag(StationLocks.Screen) ||
-            (broadcast is { IsDisposed: false } && wantedMedia?.BroadcastFullScreen == true))
+        var access = tools.Access;
+        if (ending || access.Web == AccessMode.Open)
+        {
+            if (!ending) webTimer.Stop();
+            webNotice.Dispose();
+            return;
+        }
+        webTimer.Start();
+        if (!CanShowWebNotice)
         {
             webNotice.Hide();
             return;
         }
 
-        webNotice.Update(name, tools.Access.Web);
+        var window = ForegroundEvents.ForegroundWindow();
+        var address = observedWebsite is { } site && site.Window == window
+            ? site.Address : null;
+        if (blockSite?.IsNotice(address) == true) webNotice.Hide();
+        else webNotice.Update(window, name, access, address);
     }
 
     private void ReviewAppPolicy(string? name)
@@ -995,6 +1069,9 @@ internal sealed class StudentWindow : Form
         }
         ending = true;
         timer.Stop();
+        webTimer.Dispose();
+        blockSite?.Dispose();
+        webNotice.Dispose();
         fallbackTimer.Stop();
         fallbackTimer.Dispose();
         lifetime.Cancel();

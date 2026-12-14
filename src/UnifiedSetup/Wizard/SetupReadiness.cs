@@ -59,7 +59,8 @@ internal sealed partial class SetupWindow
             pendingSettings = settings;
             pendingReadiness = Task.Run(() =>
             {
-                var checks = Installer.CheckReadiness(settings.Role, null, settings.Role == "teacher" && !settings.Repair);
+                var checks = Installer.CheckReadiness(settings.Role, null, settings.Role == "teacher" && !settings.Repair,
+                    checkInstallerElevation: true);
                 if (!settings.Repair) return checks;
                 var problem = Installer.RepairProblem(settings.Role);
                 return [new SetupCheck("ค่าติดตั้งเดิม", problem is null, problem ?? "พบค่าประจำเครื่องสำหรับซ่อมแซม"), .. checks];

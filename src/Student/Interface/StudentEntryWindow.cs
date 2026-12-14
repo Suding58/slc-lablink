@@ -80,18 +80,19 @@ internal sealed class StudentEntryWindow : Window
         {
             if (interacting || requestingGuest) return;
             interacting = true;
+            WindowFeedback.Clear(this);
             number.IsEnabled = enter.IsEnabled = false;
             feedback.Text = "กำลังตรวจเลขประจำตัว";
             feedback.IsVisible = true;
             try
             {
                 var problem = await signIn(number.Text?.Trim() ?? "");
-                if (!ending && !requestingGuest && problem is not null) feedback.Text = problem;
+                if (!ending && !requestingGuest && problem is not null) ShowFeedback(problem);
             }
             finally
             {
                 interacting = false;
-                if (!ending) { number.IsEnabled = enter.IsEnabled = true; number.Focus(); }
+                if (!ending) { feedback.IsVisible = false; number.IsEnabled = enter.IsEnabled = true; number.Focus(); }
             }
         };
         var form = Column(13, theme.Text("เข้าสู่ระบบผู้ใช้", 29, bold: true),
@@ -108,21 +109,23 @@ internal sealed class StudentEntryWindow : Window
 
     public void ShowFeedback(string text)
     {
-        feedback.Text = text;
-        feedback.IsVisible = true;
+        feedback.IsVisible = false;
+        WindowFeedback.Show(this, text);
     }
 
     private async Task RequestGuest()
     {
         if (ending || !IsVisible || requestingGuest) return;
         requestingGuest = true;
-        ShowFeedback("กำลังเปิดให้เข้าใช้งานโดยไม่ระบุเลขประจำตัว");
+        WindowFeedback.Clear(this);
+        feedback.Text = "กำลังเปิดให้เข้าใช้งานโดยไม่ระบุเลขประจำตัว";
+        feedback.IsVisible = true;
         try
         {
             if (!await enterAsGuest() && !ending)
                 ShowFeedback("ยังเข้าใช้งานไม่ได้ ลองกด Ctrl+Alt+F10 อีกครั้งเมื่อเครื่องพร้อม");
         }
-        finally { requestingGuest = false; }
+        finally { requestingGuest = false; feedback.IsVisible = false; }
     }
 
     public void BringForward(bool activate)

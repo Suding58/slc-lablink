@@ -97,8 +97,7 @@ public partial class ManagementWindow
         catch (Exception error) when (error is HttpRequestException or OperationCanceledException or IOException or JsonException)
         {
             if (revision != policyRevision || !active) return;
-            WebAccess.ShowError("อ่านกฎไม่ได้ ลองเลือกเครื่องอีกครั้ง");
-            AppAccess.ShowError("อ่านกฎไม่ได้ ลองเลือกเครื่องอีกครั้ง");
+            Classroom.Desktop.WindowFeedback.Show(this, "อ่านกฎไม่ได้ ลองเลือกเครื่องอีกครั้ง");
         }
     }
 
@@ -347,8 +346,11 @@ public partial class ManagementWindow
         {
             "applied" => ("ใช้กฎแล้ว", "เครื่องยืนยันการใช้กฎล่าสุด", "check-circle", true, false),
             "firewall-applied" => ("ใช้กฎแล้ว", "Windows Firewall ยืนยันการบล็อกเว็บทั้งหมด", "check-circle", true, false),
+            "filter-applied" => ("กรองเครือข่ายแล้ว", "SLC Web Filter ใช้กฎ IP แล้ว การกรอง URL ย่อยขึ้นกับเบราว์เซอร์", "check-circle", true, false),
+            "filter-partial" => ("กรองได้เฉพาะ IP", "ตรวจสอบกฎของเบราว์เซอร์", "info-circle", false, true),
+            "native-only" => ("ตั้งกฎระดับเบราว์เซอร์แล้ว", "ยังไม่ได้รับการยืนยันจากบริการ Windows Firewall", "info-circle", false, true),
             "classroom-applied" => ("ใช้กฎแล้ว", "เว็บห้องคอมยืนยันการใช้กฎล่าสุด", "check-circle", true, false),
-            "native-written" => ("ตั้งค่าบน Windows แล้ว", "บันทึกกฎใน Windows แล้ว รอเบราว์เซอร์ใช้การตั้งค่า", "check-circle", false, false),
+            "native-written" => ("รอเบราว์เซอร์โหลดกฎ", "Windows บันทึกกฎแล้ว หากยังเข้าเว็บได้ ให้ตรวจ URLBlocklist / URLAllowlist ใน Chrome หรือ Edge และ WebsiteFilter ใน Firefox", "clock-circle", false, true),
             "open" or "classroom-open" => ("ปิดกฎ", "เครื่องยืนยันว่าปิดกฎแล้ว", "lock-unlocked", false, false),
             "failed" or "firewall-failed" => ("ใช้กฎไม่สำเร็จ", "ตรวจการตั้งค่าเบราว์เซอร์หรือบริการ Windows Firewall", "info-circle", false, true),
             "offline" => ("ออฟไลน์", "เครื่องจะรับกฎเมื่อเชื่อมต่อ", "monitor-off", false, false),
@@ -356,9 +358,28 @@ public partial class ManagementWindow
             "unknown" => ("อ่านผลไม่ได้", "กำลังรอข้อมูลจากเซิร์ฟเวอร์", "info-circle", false, true),
             _ => ("รอเครื่องยืนยัน", "เซิร์ฟเวอร์รอรายงานการใช้กฎล่าสุด", "clock-circle", false, true)
         };
+        if (web && WebIssueLabel(actual?.WebIssue) is { } issue) detail = issue;
         if (web && actual?.WebExpires is { } deadline) detail += $" · คืนกฎเดิม {deadline.ToLocalTime():HH:mm:ss}";
         return new(desk.Id.ToUpperInvariant(), caption, $"{desk.Name} · {detail}", icon, confirmed, attention);
     }
+
+    private static string? WebIssueLabel(WebPolicyIssue? issue) => issue switch
+            {
+                WebPolicyIssue.BrowserManaged => "มีนโยบายเบราว์เซอร์ที่ผู้ดูแล Windows หรือองค์กรกำหนดไว้",
+                WebPolicyIssue.BrowserPermission => "บัญชี Windows ไม่มีสิทธิ์แก้การตั้งค่าเบราว์เซอร์",
+                WebPolicyIssue.BrowserRegistry => "อ่านหรือบันทึกการตั้งค่าเบราว์เซอร์ใน Registry ไม่สำเร็จ",
+                WebPolicyIssue.BrowserServiceUnavailable => "แอปผู้ใช้เขียนกฎไม่ได้ และยังไม่มีผลจากบริการกฎรายเว็บของ SLC",
+                WebPolicyIssue.BrowserAccountNotConfigured => "บริการ Firewall ทำงาน แต่ยังไม่ได้ผูกบัญชีสำหรับเขียนกฎรายเว็บ ให้ซ่อมแซมฝั่งผู้ใช้",
+                WebPolicyIssue.FirewallDisabled => "Windows Firewall ปิดอยู่ในโปรไฟล์เครือข่ายที่ใช้งาน",
+                WebPolicyIssue.FirewallManaged => "Group Policy ไม่อนุญาตให้เพิ่มกฎ Windows Firewall จากเครื่องนี้",
+                WebPolicyIssue.FirewallController => "บริการ Firewall หา IP ของเครื่องผู้ดูแลไม่เจอ",
+                WebPolicyIssue.FirewallPermission => "บริการไม่มีสิทธิ์แก้กฎ Windows Firewall",
+                WebPolicyIssue.FirewallRule => "Windows ปฏิเสธการเปลี่ยนกฎ Firewall ตรวจ Log ที่เครื่องผู้ใช้",
+                WebPolicyIssue.FilterDns => "แปลงชื่อเว็บไซต์เป็น IP ไม่ครบ ตรวจ DNS และชื่อโดเมนในรายการ",
+                WebPolicyIssue.FilterBrowser => "ไม่พบเบราว์เซอร์ในตำแหน่งที่รองรับการกรองเครือข่าย",
+                WebPolicyIssue.FilterEngine => "เปิดตัวกรอง WFP ไม่สำเร็จ ตรวจ Log การกรองเว็บ",
+                _ => null
+            };
 
     private async Task ChoosePolicyApp(string input)
     {

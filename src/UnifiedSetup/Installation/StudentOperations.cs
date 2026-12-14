@@ -78,7 +78,7 @@ internal static class StudentOperations
             {
                 worker.WaitForExit(5000);
                 if (reply.Error is { } error) throw new StudentOperationFailed(error, reply.Failure);
-                if (operation.Kind is "install" or "repair" or "update" or "recover")
+                if (operation.Kind is "install" or "repair" or "recover")
                 {
                     string? networkWarning = null;
                     try
@@ -94,14 +94,19 @@ internal static class StudentOperations
                     try
                     {
                         report(new(98, "กำลังตั้งค่าบริการ Windows Firewall"));
-                        Installer.InstallStudentFirewall(operation.Profile ?? Installer.ReadInstalledStudentConfiguration());
+                        var serviceStatus = Installer.InstallStudentFirewall(
+                            operation.Profile ?? Installer.ReadInstalledStudentConfiguration(), accountSid.Value);
+                        report(new(99, serviceStatus));
                     }
-                    catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or InvalidOperationException
+                    catch (Exception failure) when (failure is IOException or UnauthorizedAccessException or InvalidOperationException or
+                        System.Security.SecurityException
                         or Win32Exception or System.ServiceProcess.TimeoutException)
                     {
                         var warning = "ตั้งค่าบริการ Windows Firewall ไม่สำเร็จ · " + failure.Message;
                         networkWarning = networkWarning is null ? warning : networkWarning + "\n" + warning;
                     }
+                    report(new(99, "กำลังติดตั้ง SLC LabLink Update Service และตรวจลายเซ็นผู้เผยแพร่"));
+                    Installer.InstallUpdateService(accountSid.Value);
                     if (networkWarning is not null)
                         return reply.Warning is null ? networkWarning : reply.Warning + "\n" + networkWarning;
                 }

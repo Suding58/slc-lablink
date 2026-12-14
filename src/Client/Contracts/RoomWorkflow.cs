@@ -45,7 +45,9 @@ public sealed record FileCollection(Guid Id, string Title, DateTimeOffset Opened
     CollectionTarget[] Targets, CollectionFile[] Files);
 public sealed record StationCollection(Guid Id, string Title, bool Submitted);
 public sealed record WebPolicyLease(DateTimeOffset Expires, AccessSettings Restore);
-public sealed record FirewallPolicyLease(bool Enabled, DateTimeOffset? Expires = null, bool Restore = false);
+public sealed record FirewallPolicyLease(bool Enabled, DateTimeOffset? Expires = null, bool Restore = false,
+    Guid? WebLogRequest = null, AccessSettings? BrowserSettings = null, AccessSettings? BrowserRestore = null,
+    Guid? BrowserLogRequest = null, Guid? ChangeToken = null);
 
 public static class PolicyLeaseFile
 {

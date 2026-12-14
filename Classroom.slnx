@@ -4,6 +4,7 @@
     <Project Path="src/Student/Classroom.Student.csproj" />
   </Folder>
   <Folder Name="/Services/">
+    <Project Path="src/UpdateService/Classroom.UpdateService.csproj" />
     <Project Path="src/Server/Classroom.Server.csproj" />
     <Project Path="src/StudentGuard/Classroom.StudentGuard.csproj" />
     <Project Path="src/WebFirewall/Classroom.WebFirewall.csproj" />
@@ -19,6 +20,7 @@
     <Project Path="src/StudentSetup/Classroom.StudentSetup.csproj" />
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="tests/UpdateServiceSmoke/UpdateServiceSmoke.csproj" />
     <Project Path="tests/OutboxSmoke/OutboxSmoke.csproj" />
     <Project Path="tests/StudentDirectorySmoke/StudentDirectorySmoke.csproj" />
     <Project Path="tests/TeacherHostSmoke/TeacherHostSmoke.csproj" />

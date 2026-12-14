@@ -1,7 +1,7 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Notifications;
+using Classroom.Desktop;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -45,7 +45,6 @@ internal sealed partial class SetupWindow : Window
     private bool keepStudentPairing = true;
     private bool usingInstalledStudentProfile;
     private bool preparingStudentProfile;
-    private readonly WindowNotificationManager notifications;
     private bool busy;
     private string? operationError;
     private bool teacherAddressConflict;
@@ -90,7 +89,6 @@ internal sealed partial class SetupWindow : Window
             _ = CheckRecoveryAsync();
         };
         RenderPage();
-        notifications = new WindowNotificationManager(this) { Position = NotificationPosition.BottomRight, MaxItems = 2 };
     }
 
     private void ApplyTaskbarIcon()
@@ -841,13 +839,11 @@ internal sealed partial class SetupWindow : Window
         RenderPage();
     }
 
-    private void ClearStatus() => notifications.CloseAll();
+    private void ClearStatus() => WindowFeedback.Clear(this);
 
     private void Status(string text, bool isWarning)
     {
         if (text.Length == 0) { ClearStatus(); return; }
-        notifications.Show(new Notification(isWarning ? "แจ้งเตือน" : ProductIdentity.Name, text,
-            isWarning ? NotificationType.Warning : NotificationType.Information,
-            TimeSpan.FromSeconds(isWarning ? 7 : 4)));
+        WindowFeedback.Show(this, text, isWarning);
     }
 }

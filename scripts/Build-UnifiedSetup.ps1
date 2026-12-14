@@ -21,7 +21,8 @@ $stage = [IO.Path]::GetFullPath($Staging)
 $target = [IO.Path]::GetFullPath($Output)
 $dependencyRoot = (Resolve-Path -LiteralPath $Dependencies).Path
 $names = @{ Server = 'SLC LabLink Server'; Teacher = 'SLC LabLink Teacher'; Student = 'SLC LabLink Student';
-    StudentGuard = 'SLC LabLink Student Supervisor'; WebFirewall = 'SLC LabLink Firewall'; Setup = 'SLC LabLink Setup' }
+    UpdateService = 'SLC LabLink Update Service';
+    StudentGuard = 'SLC LabLink Student Supervisor'; WebFirewall = 'SLC LabLink Web Filter'; Setup = 'SLC LabLink Setup' }
 New-Item -ItemType Directory -Path $stage,$target -Force | Out-Null
 function Publish([string]$Name,[string]$Destination,[switch]$VersionMarker) {
     $parameters = @('publish',(Join-Path $root "src/$Name/Classroom.$Name.csproj"),'-c','Release','-r','win-x64',
@@ -49,6 +50,7 @@ foreach ($role in 'Teacher','Student') {
 }
 Publish 'StudentGuard' (Join-Path $stage 'guard')
 Publish 'WebFirewall' (Join-Path $stage 'firewall')
+Publish 'UpdateService' (Join-Path $stage 'update-service')
 $teacher = Join-Path $stage 'payload-Teacher'
 $student = Join-Path $stage 'payload-Student'
 $server = Join-Path $stage 'payload-Server'
@@ -121,10 +123,12 @@ function Write-ApplicationBundle($rootsByRole) {
     } finally { $stream.Dispose() }
     [IO.File]::WriteAllText((Join-Path $bundle 'applications.json'), ($manifest | ConvertTo-Json -Depth 5 -Compress))
 }
+& (Join-Path $PSScriptRoot 'Sign-StationPackage.ps1') -Stage $stage -Build $LanBuildVersion -Display $Version
 Write-ApplicationBundle ([ordered]@{
     teacher = [ordered]@{ 'Teacher/'=$teacher; 'Server/'=$server; 'Media/'=$media }
     student = @{ ''=$student }
-    support = [ordered]@{ 'guard/'=(Join-Path $stage 'guard'); 'firewall/'=(Join-Path $stage 'firewall') }
+    support = [ordered]@{ 'guard/'=(Join-Path $stage 'guard'); 'firewall/'=(Join-Path $stage 'firewall')
+        'update-service/'=(Join-Path $stage 'update-service'); 'trust/'=(Join-Path $stage 'trust') }
 })
 $setupArgs = @('publish',(Join-Path $root 'src/UnifiedSetup/Classroom.Setup.csproj'),'-c','Release','-r','win-x64',
     '--self-contained','true','-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true',

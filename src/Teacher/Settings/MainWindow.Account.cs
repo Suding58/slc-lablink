@@ -2,6 +2,7 @@ using System.Net;
 using Avalonia;
 using Avalonia.Controls;
 using Classroom.Client;
+using Classroom.Desktop;
 using static Classroom.Desktop.DesktopTheme;
 
 namespace Classroom.Teacher;
@@ -26,7 +27,6 @@ public partial class MainWindow
         var password = theme.Input("รหัสผ่านใหม่", "อย่างน้อย 8 ตัวอักษร", secret: true);
         var confirm = theme.Input("ยืนยันรหัสผ่านใหม่", secret: true);
         password.MaxLength = confirm.MaxLength = 256;
-        var error = theme.Text("", 14, theme.Error);
         var submit = theme.Action("บันทึกบัญชี", "check-circle", true);
         submit.IsDefault = true;
         var cancel = theme.Action("ยกเลิก", "close-circle");
@@ -35,7 +35,7 @@ public partial class MainWindow
                 "เมื่อบันทึกแล้วจะออกจากระบบทุกเครื่องและออกรหัสกู้คืนใหม่", 14, theme.Muted),
             Column(3, theme.Text(proofLabel), proof), Column(3, theme.Text("ชื่อบัญชี"), user),
             Column(3, theme.Text("รหัสผ่านใหม่"), password), Column(3, theme.Text("ยืนยันรหัสผ่านใหม่"), confirm),
-            error, Row(8, cancel, submit));
+            Row(8, cancel, submit));
         var dialog = Dialog(title, fields);
         var working = false;
         dialog.Closing += (_, e) => e.Cancel = working;
@@ -46,13 +46,13 @@ public partial class MainWindow
             var account = new Login(user.Text?.Trim() ?? "", password.Text ?? "");
             if (!TeacherCredentials.ValidNew(account) || account.Password != confirm.Text)
             {
-                error.Text = "กรอกชื่อบัญชีและรหัสผ่านอย่างน้อย 8 ตัวอักษรให้ตรงกัน";
+                WindowFeedback.Show(dialog, "กรอกชื่อบัญชีและรหัสผ่านอย่างน้อย 8 ตัวอักษรให้ตรงกัน");
                 return;
             }
             var key = proof.Text ?? "";
             if (recover ? !TeacherCredentials.ValidRecoveryCode(key) : key.Length == 0)
             {
-                error.Text = $"ตรวจสอบ{proofLabel}";
+                WindowFeedback.Show(dialog, $"ตรวจสอบ{proofLabel}");
                 return;
             }
             working = true;
@@ -66,14 +66,14 @@ public partial class MainWindow
             }
             catch (HttpRequestException failure)
             {
-                error.Text = failure.StatusCode switch
+                WindowFeedback.Show(dialog, failure.StatusCode switch
                 {
                     HttpStatusCode.Unauthorized => $"ตรวจสอบ{proofLabel}แล้วลองอีกครั้ง",
                     HttpStatusCode.TooManyRequests => "ลองหลายครั้งเกินไป รอสักครู่แล้วลองใหม่",
                     _ => "บันทึกบัญชีไม่ได้ ตรวจสอบการเชื่อมต่อแล้วลองอีกครั้ง"
-                };
+                });
             }
-            catch (OperationCanceledException) { error.Text = "คำขอใช้เวลานานเกินไป"; }
+            catch (OperationCanceledException) { WindowFeedback.Show(dialog, "คำขอใช้เวลานานเกินไป"); }
             finally
             {
                 working = false;

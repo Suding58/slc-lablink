@@ -51,7 +51,7 @@ internal static class StationLanUpdate
                 var warning = await Installer.Update("student", release, step => progress = step.Percent,
                     remoteStudent: true).ConfigureAwait(false);
                 success = true;
-                detail = $"อัปเดตเป็น v{release.PublicVersion} แล้ว" + (warning is null ? "" : $" · {warning}");
+                detail = $"อัปเดตโปรแกรมและบริการเป็น v{release.PublicVersion} แล้ว" + (warning is null ? "" : $" · {warning}");
             }
         }
         catch (Exception error)
@@ -123,6 +123,7 @@ internal static class StationLanUpdate
     {
         >= 97 => "บันทึกข้อมูลโปรแกรม",
         >= 91 => "จัดการไฟล์โปรแกรมรุ่นเก่า",
+        >= 89 => "อัปเดตบริการ Windows",
         >= 87 => "ตรวจทางลัดโปรแกรม",
         >= 73 => "ทดสอบเปิดโปรแกรมและตรวจการเริ่มอัตโนมัติ",
         >= 61 => "เปลี่ยนไฟล์โปรแกรม",

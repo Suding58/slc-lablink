@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Client/Classroom.Client.csproj" />
+    <Compile Include="../../src/WebFirewall/SiteFilter.cs" />
+    <Compile Include="../../src/Student/Activity/BrowserAddress.cs" />
+    <Compile Include="../../src/Student/Notices/WebBlockPage.cs" />
+    <Compile Include="../../src/Student/Notices/BlockNoticeSite.cs" />
+    <EmbeddedResource Include="../../src/Student/Notices/WebBlock.html" LogicalName="SLC.WebBlock.html" />
+  </ItemGroup>
+</Project>

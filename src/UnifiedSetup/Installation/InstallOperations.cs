@@ -58,7 +58,10 @@ internal static partial class Installer
         ?? throw new FileNotFoundException($"ชุดติดตั้งไม่มี {name}");
 
     private const string GuardBundlePath = "guard/" + ProductIdentity.Supervisor + ".exe";
-    private const string FirewallBundlePath = "firewall/SLC LabLink Firewall.exe";
+    private const string FirewallBundlePath = "firewall/SLC LabLink Web Filter.exe";
+    private const string UpdateServiceBundlePath = "update-service/" + StationPackage.ServiceExe;
+    private const string PublicKeyBundlePath = "trust/" + StationPackage.Key;
+    private const string SignatureBundlePath = "trust/" + StationPackage.Inventory;
 
     private static void WriteSupportTool(string name, string destination)
     {
@@ -96,6 +99,8 @@ internal static partial class Installer
         using var firewall = bundle.SupportTool(FirewallBundlePath).Parts[0].Open();
         if (firewall.ReadByte() != 'M' || firewall.ReadByte() != 'Z') throw new InvalidDataException("Invalid Windows Firewall service");
         findings.Add("student firewall service: valid Windows executable header");
+        bundle.VerifyStation();
+        findings.Add("station: ECDSA P-256 signature and all application, supervisor and service files verified");
         bundle.VerifyHashes();
         findings.Add("embedded file parts: SHA-256 verified");
         return string.Join(Environment.NewLine, findings);
@@ -697,7 +702,8 @@ internal static partial class Installer
             {
                 bundle.WriteLanRelease(role, temporary);
                 using var package = File.OpenRead(temporary);
-                var release = new LanRelease(role, build, package.Length, Convert.ToHexString(SHA256.HashData(package)), BundleVersion);
+                var release = new LanRelease(role, build, package.Length, Convert.ToHexString(SHA256.HashData(package)),
+                    BundleVersion, FullStation: role == "student");
                 package.Dispose();
                 File.Move(temporary, path, true);
                 WriteJson(manifestPath, release);
