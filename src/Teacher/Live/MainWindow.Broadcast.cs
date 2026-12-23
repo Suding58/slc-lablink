@@ -60,6 +60,11 @@ public partial class MainWindow
                         if (broadcastTargets.Length == 0) ResetBroadcast();
                         break;
                     case BroadcastAction.Freeze:
+                        if (broadcastSource.Problem is { } problem)
+                        {
+                            ShowFeedback(problem);
+                            return;
+                        }
                         var snapshot = await TakeBroadcastSnapshot(service);
                         if (closing || credential != service.Token) return;
                         if (broadcastTargets is not null) broadcastTargets = broadcastTargets.Union(targets).ToArray();
@@ -98,6 +103,7 @@ public partial class MainWindow
     private void ResetBroadcast()
     {
         broadcast = false;
+        compatibilityFrames = null;
         broadcastSnapshots.Clear();
         broadcastTargets = null;
         broadcastLine = null;
@@ -111,7 +117,8 @@ public partial class MainWindow
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(5));
-        await foreach (var image in JpegScreenCapture.Read(captureExecutable, broadcastWindow, timeout.Token))
+        await foreach (var image in compatibilityFrames?.Backup(timeout.Token) ??
+            JpegScreenCapture.Read(captureExecutable, broadcastSource.Handle, timeout.Token))
         {
             var snapshot = new BroadcastSnapshot(Guid.NewGuid(), image);
             await service.PostImage($"api/teacher/broadcast-snapshot/{snapshot.Id}", image, timeout.Token);

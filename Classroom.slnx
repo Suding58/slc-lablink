@@ -20,6 +20,8 @@
     <Project Path="src/StudentSetup/Classroom.StudentSetup.csproj" />
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="tests/GuestEntrySmoke/GuestEntrySmoke.csproj" />
+    <Project Path="tests/BroadcastSmoke/BroadcastSmoke.csproj" />
     <Project Path="tests/UpdateServiceSmoke/UpdateServiceSmoke.csproj" />
     <Project Path="tests/OutboxSmoke/OutboxSmoke.csproj" />
     <Project Path="tests/StudentDirectorySmoke/StudentDirectorySmoke.csproj" />

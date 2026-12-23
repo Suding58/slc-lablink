@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string] $Origin = 'http://127.0.0.1:5078',
-    [ValidateRange(1,80)] [int] $Stations = 2,
+    [ValidateRange(1,100)] [int] $Stations = 2,
     [string] $Lab
 )
 

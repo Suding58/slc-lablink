@@ -10,14 +10,16 @@ public static class JpegScreenCapture
     public static async IAsyncEnumerable<byte[]> Read(string? executable, nint window,
         [EnumeratorCancellation] CancellationToken stop)
     {
-        var source = window == 0 ? "desktop" : $"hwnd={window.ToInt64()}";
+        const string scale = "scale=w='min(960,iw)':h=-2";
+        string[] source = window != 0 ? WindowCapture.Input(window, 4, scale)
+            : ["-f", "gdigrab", "-framerate", "4", "-i", "desktop", "-vf", scale];
         var start = new ProcessStartInfo(executable ?? Path.Combine(AppContext.BaseDirectory, "ffmpeg.exe"))
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
         };
-        foreach (var argument in new[] { "-hide_banner", "-loglevel", "error", "-nostdin", "-f", "gdigrab",
-            "-framerate", "4", "-i", source, "-vf", "scale=w='min(960,iw)':h=-2", "-an", "-threads", "1",
-            "-c:v", "mjpeg", "-q:v", "7", "-f", "image2pipe", "pipe:1" })
+        foreach (var argument in new[] { "-hide_banner", "-loglevel", "error", "-nostdin", "-filter_complex_threads", "1" }
+            .Concat(source).Concat(new[] { "-an", "-threads", "1", "-c:v", "mjpeg", "-q:v", "7",
+                "-fps_mode", "passthrough", "-flush_packets", "1", "-f", "image2pipe", "pipe:1" }))
             start.ArgumentList.Add(argument);
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start JPEG screen capture.");
         using var job = new ChildProcessLifetime(process);

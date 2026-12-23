@@ -7,8 +7,6 @@ using System.Text.Json;
 using Classroom.Client;
 using Classroom.Desktop;
 using Microsoft.AspNetCore.SignalR.Client;
-using Microsoft.Web.WebView2.Core;
-using Microsoft.Web.WebView2.WinForms;
 
 namespace Classroom.Student;
 
@@ -82,11 +80,14 @@ internal sealed class StudentWindow : Form
     private bool control;
     private bool occupied;
     private bool mediaBusy;
+    private bool broadcastRequestFailed;
     private bool capturingFallback;
     private DateTimeOffset lastFallbackSent;
     private bool flushing;
     private bool legacyHistory;
     private CancellationTokenSource? loginAttempt;
+    private Task releasingLogin = Task.CompletedTask;
+    private long? disconnectedSince;
     private bool ending;
     private bool desktopLocked;
     public AgentConfig? NextConfiguration { get; private set; }
@@ -275,8 +276,26 @@ internal sealed class StudentWindow : Form
         return (CollectionFile?)await upload.Upload<CollectionFile>(
             $"api/station/workflow/collections/{id:D}?name={Uri.EscapeDataString(name)}", attachment, lifetime.Token);
     }, null);
-    public Task<string?> RequestLogin(string id) => FromHome(() => Login(id), null);
-    public Task<bool> RequestGuest() => FromHome(() => Task.FromResult(ContinueAsGuest()), false);
+    public Task<string?> RequestLogin(string id, CancellationToken cancel = default) =>
+        FromHome(() => Login(id, cancel), "เครื่องยังไม่พร้อม กรุณาลองอีกครั้ง").WaitAsync(cancel);
+    public async Task<bool> RequestGuest(CancellationToken cancel)
+    {
+        // Only the agent owns session state. A timed-out request must not run later
+        // when its Windows message queue starts draining again.
+        var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var registration = cancel.Register(() => decision.TrySetCanceled(cancel));
+        if (!OnUi(() =>
+        {
+            if (desktopLocked || !Waiting || NextConfiguration is not null ||
+                (classroomLocks.Applied & (StationLocks.Screen | StationLocks.Keyboard)) != 0)
+            {
+                decision.TrySetResult(false);
+                return;
+            }
+            if (decision.TrySetResult(true)) ContinueAsGuest();
+        })) return false;
+        return await decision.Task.ConfigureAwait(false);
+    }
     public void RequestSignOut() => OnUi(Logout);
     internal Task<bool> CanOpenSettings() => FromHome(() => Task.FromResult(!desktopLocked && classroomLocks.Applied == StationLocks.None), false);
     internal Task<string?> RequestSettings(AgentConfig requested) => FromHome(() =>
@@ -357,18 +376,26 @@ internal sealed class StudentWindow : Form
         Waiting ? EntryState.Waiting : guest ? EntryState.Guest : EntryState.Student, session?.User, pendingLogs,
         responseMilliseconds, reportedRoom, administratorStationName);
 
-    private async Task<string?> Login(string id)
+    private async Task<string?> Login(string id, CancellationToken cancel)
     {
-        if (loginAttempt is not null || !Waiting) return null;
+        if (cancel.IsCancellationRequested || desktopLocked || !Waiting || NextConfiguration is not null) return null;
+        if (loginAttempt is { IsCancellationRequested: false }) return "กำลังตรวจเลขประจำตัวอยู่";
         if (!StudentLogin.IsValidId(id)) return "กรอกเลขประจำตัวเป็นตัวเลข";
-        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token, cancel);
         loginAttempt = attempt;
         try
         {
+            await releasingLogin.WaitAsync(attempt.Token);
             using var loginApi = new ClassroomApi(config.Origin, config.CertificateSha256, TimeSpan.FromSeconds(12))
                 { Token = api.Token };
-            var found = await loginApi.Post<StudentSession>("api/station/login", new StudentLogin(id), attempt.Token);
-            if (attempt.IsCancellationRequested || ending || !Waiting) return null;
+            var (found, activeStation) = await loginApi.SignInStudent(new StudentLogin(id), attempt.Token);
+            if (attempt.IsCancellationRequested || ending || !Waiting || desktopLocked || NextConfiguration is not null) return null;
+            if (found is null)
+            {
+                var message = activeStation is null ? "มีการเข้าสู่ระบบอยู่แล้ว" : $"เลขนี้กำลังใช้งานอยู่ที่เครื่อง «{activeStation}»";
+                return $"{message}\nกรุณาออกจากเครื่องเดิมก่อน หากเครื่องหลุด ให้รอ {StudentLogin.OfflineGraceSeconds} วินาทีแล้วลองใหม่";
+            }
+            if (string.IsNullOrWhiteSpace(found.Id) || found.User != id) return "ข้อมูลเข้าสู่ระบบไม่ถูกต้อง กรุณาลองอีกครั้ง";
             session = found;
             lastApp = null;
             lastDomain = null;
@@ -376,12 +403,16 @@ internal sealed class StudentWindow : Form
             ReleaseEntry();
             return null;
         }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException)
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or
+            System.Text.Json.JsonException or InvalidDataException)
         {
             if (attempt.IsCancellationRequested) return null;
             return error switch
             {
                 HttpRequestException { StatusCode: System.Net.HttpStatusCode.NotFound } => "ไม่พบเลขประจำตัวนี้ในทะเบียนโรงเรียน",
+                HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests } =>
+                    "ลองเข้าสู่ระบบบ่อยเกินไป กรุณารอ 1 นาทีแล้วลองใหม่",
+                OperationCanceledException => "ตรวจเลขประจำตัวนานเกินไป กรุณาลองอีกครั้ง",
                 HttpRequestException { StatusCode: System.Net.HttpStatusCode.ServiceUnavailable } =>
                     "ทะเบียนโรงเรียนติดต่อไม่ได้ และไม่มีผลยืนยันเลขนี้ในเครื่องผู้ดูแล",
                 _ => "ติดต่อเครื่องผู้ดูแลไม่ได้ กรุณาลองอีกครั้ง"
@@ -393,9 +424,8 @@ internal sealed class StudentWindow : Form
         }
     }
 
-    private bool ContinueAsGuest()
+    private void ContinueAsGuest()
     {
-        if (ending || desktopLocked || !Waiting) return false;
         guest = true;
         lastApp = null;
         lastDomain = null;
@@ -405,23 +435,30 @@ internal sealed class StudentWindow : Form
         ReleaseEntry();
         attempt?.Cancel();
         Record("guest_login", null);
-        return true;
     }
 
     private string GrantGuest()
     {
         if (ending || desktopLocked) throw new InvalidOperationException("เครื่องผู้ใช้ยังไม่พร้อม");
         if (!Waiting) return "เครื่องนี้เข้าใช้งานอยู่แล้ว";
-        if (loginAttempt is not null) throw new InvalidOperationException("เครื่องกำลังตรวจเลขประจำตัว");
         ContinueAsGuest();
         return "อนุญาตให้เข้าใช้งานโดยไม่ระบุเลขประจำตัวแล้ว";
+    }
+
+    private async Task ReleaseLogin(string sessionId)
+    {
+        try { await api.Post("api/station/logout", new StudentLogout(sessionId), lifetime.Token); }
+        // A waiting pulse or the server's offline grace period will release it if the LAN is down.
+        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or ObjectDisposedException) { }
     }
 
     private void Logout()
     {
         if (Waiting) return;
         Record("logout", null);
+        if (session is not null) releasingLogin = ReleaseLogin(session.Id);
         entryRevision++;
+        disconnectedSince = null;
         session = null;
         guest = false;
         lastApp = null;
@@ -487,12 +524,26 @@ internal sealed class StudentWindow : Form
 
     private void AppendChat(string text) => home.AddMessage(text);
 
+    // An SNC/RDP process may keep sending pulses after its terminal disconnects.
+    // Only expire the local LabLink identity, never the shared Windows session.
+    internal void ReviewDisconnectedLogin(bool disconnected, long now)
+    {
+        if (session is null || !disconnected)
+        {
+            disconnectedSince = null;
+            return;
+        }
+        disconnectedSince ??= now;
+        if (now - disconnectedSince >= StudentLogin.OfflineGraceSeconds * 1000) Logout();
+    }
+
     private async Task Pulse()
     {
         if (occupied || ending) return;
         occupied = true;
         try
         {
+            ReviewDisconnectedLogin(session is not null && WindowsStudentSession.IsDisconnected(), Environment.TickCount64);
             if (Environment.TickCount64 >= nextPowerHostCheck)
             {
                 powerBlock = WindowsPower.HostBlock(api.Origin);
@@ -502,8 +553,9 @@ internal sealed class StudentWindow : Form
             var desktopAvailable = !desktopLocked && InteractiveDesktop.IsAvailable();
             if (!desktopAvailable && publisher.Mode != "off") publisher.Stop();
             var started = Stopwatch.GetTimestamp();
+            var sentSession = session;
             var state = await api.Post<StationState>("api/station/pulse",
-                new StudentPulse(session?.Id, publisher.Video, publisher.Error, ExtendedViewer: true, PresentationModes: true,
+                new StudentPulse(sentSession?.Id, publisher.Video, publisher.Error, ExtendedViewer: true, PresentationModes: true,
                     LockControls: true, AppliedLocks: classroomLocks.Applied, Management: true, WebManagement: tools.NativeWebPrepared,
                     WebRevision: tools.WebRevision, WebRuleFailed: tools.NativeWebFailed, NativeWebPolicy: tools.NativeWebPrepared,
                     Entry: Waiting ? EntryState.Waiting : guest ? EntryState.Guest : EntryState.Student,
@@ -524,6 +576,11 @@ internal sealed class StudentWindow : Form
                     ClipboardTools: true, LargeFileTransfers: true, ExtendedFileTransfers: true, WebIssue: tools.NativeWebIssue),
                 lifetime.Token);
             if (ending) return;
+            if (state.SessionRejected && sentSession is not null && ReferenceEquals(session, sentSession))
+            {
+                Logout();
+                home.Report("เซสชันเดิมสิ้นสุดแล้ว กรุณาเข้าสู่ระบบอีกครั้ง");
+            }
             responseMilliseconds = (int)Math.Round(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             reportedRoom = LanDiscovery.PairingRoomName(state.RoomName) ?? reportedRoom;
             administratorStationName = state.AdministratorStationName;
@@ -586,14 +643,19 @@ internal sealed class StudentWindow : Form
     private async Task RefreshMedia(StationState state)
     {
         mediaBusy = true;
-        try { await ApplyMedia(state); }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or InvalidDataException)
+        try
         {
-
+            await ApplyMedia(state);
+            broadcastRequestFailed = false;
         }
-        catch (Exception)
+        catch (Exception error)
         {
-
+            if (!ending && state.Broadcast && !broadcastRequestFailed)
+            {
+                broadcastRequestFailed = true;
+                Program.Journal.Write("broadcast_request_failed", error: error,
+                    reason: state.BroadcastSnapshot is null ? "media" : "snapshot");
+            }
         }
         finally { mediaBusy = false; }
     }
@@ -758,7 +820,7 @@ internal sealed class StudentWindow : Form
         }
 
         if (broadcast is null || broadcast.IsDisposed)
-            broadcast = new BroadcastWindow(api.Origin, config.CertificateSha256, videoCache);
+            broadcast = new BroadcastWindow(api, config.CertificateSha256, videoCache);
         broadcast.SetSnapshot(snapshot);
         broadcast.SetPresentation(fullScreen);
         if (!broadcast.Visible)
@@ -890,11 +952,14 @@ internal sealed class StudentWindow : Form
                 if (args.Reason == Microsoft.Win32.SessionSwitchReason.SessionLogoff && !Waiting)
                 {
                     Record("logout", null);
+                    if (session is not null) releasingLogin = ReleaseLogin(session.Id);
                     entryRevision++;
                     session = null;
                     guest = false;
+                    UpdateStatus();
                 }
                 desktopLocked = true;
+                loginAttempt?.Cancel();
                 Record("runtime", "windows_lock");
                 ReleaseEntry();
                 StopMedia();
@@ -1118,200 +1183,5 @@ internal class StatusBadge : Form
             parameters.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
             return parameters;
         }
-    }
-}
-
-internal sealed class BroadcastWindow : Form
-{
-    private const int NoCloseSystemMenu = 0x0200;
-    private static readonly Color Background = Color.FromArgb(16, 22, 24);
-    private readonly WebView2 web = new()
-    {
-        Dock = DockStyle.Fill, TabStop = false, AllowExternalDrop = false, DefaultBackgroundColor = Background
-    };
-    private readonly Label playbackError = new()
-    {
-        Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
-        ForeColor = Color.White, BackColor = Background, Visible = false
-    };
-    private readonly PictureBox stillImage = new()
-    {
-        Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, BackColor = Background,
-        Visible = false, TabStop = false
-    };
-    private PlayerBridge? bridge;
-    private MediaTicket? latest;
-    private Guid? requestedSnapshot;
-    public Guid? DisplayedSnapshot { get; private set; }
-    private bool fullScreen;
-    private bool ending;
-    private Rectangle windowedBounds;
-    private FormWindowState windowedState;
-
-    public BroadcastWindow(Uri origin, string? certificateSha256, string videoCache)
-    {
-        Text = "หน้าจอผู้ดูแล";
-        StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(400, 260);
-        ClientSize = new Size(960, 570);
-        BackColor = Background;
-        Controls.Add(web);
-        Controls.Add(playbackError);
-        Controls.Add(stillImage);
-        Shown += async (_, _) =>
-        {
-            if (fullScreen) CoverDisplay();
-            try
-            {
-                var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: videoCache);
-                if (IsDisposed) return;
-                await web.EnsureCoreWebView2Async(environment);
-                if (IsDisposed) return;
-                web.CoreWebView2.ProcessFailed += (_, _) => ShowPlaybackError("ภาพจากผู้ดูแลขัดข้อง");
-                bridge = new PlayerBridge(web.CoreWebView2, origin, certificateSha256, expanded: true, presentation: true);
-                bridge.MessageReceived += message =>
-                {
-                    if (requestedSnapshot is null && message is { Id: "teacher", Kind: "state", State: "live" or "fallback" })
-                    {
-                        playbackError.Visible = false;
-                        ClearSnapshot();
-                    }
-                };
-                UpdateFeed();
-            }
-            catch (Exception)
-            {
-                ShowPlaybackError("เปิดภาพจากผู้ดูแลไม่ได้");
-            }
-        };
-    }
-
-    public void SetTicket(MediaTicket ticket)
-    {
-        latest = ticket;
-        UpdateFeed();
-    }
-
-    public void SetSnapshot(Guid? id)
-    {
-        if (requestedSnapshot == id) return;
-        requestedSnapshot = id;
-        latest = null;
-    }
-
-    public void ShowSnapshot(Guid id, Stream stream)
-    {
-        if (requestedSnapshot != id) return;
-        using var decoded = Image.FromStream(stream);
-        var next = new Bitmap(decoded);
-        var previous = stillImage.Image;
-        stillImage.Image = next;
-        previous?.Dispose();
-        DisplayedSnapshot = id;
-        playbackError.Visible = false;
-        stillImage.Visible = true;
-        stillImage.BringToFront();
-        bridge?.SetFeeds([]);
-    }
-
-    private void ClearSnapshot()
-    {
-        if (DisplayedSnapshot is null) return;
-        stillImage.Visible = false;
-        var previous = stillImage.Image;
-        stillImage.Image = null;
-        previous?.Dispose();
-        DisplayedSnapshot = null;
-    }
-
-    private void UpdateFeed()
-    {
-        if (latest is { } ticket) bridge?.SetFeeds([new("teacher", "ภาพสดจากผู้ดูแล", ticket.Path, ticket.Token, true)]);
-    }
-
-    private void ShowPlaybackError(string message)
-    {
-        if (IsDisposed || ending || stillImage.Visible) return;
-        playbackError.Text = message;
-        playbackError.Visible = true;
-        playbackError.BringToFront();
-    }
-
-    private void CoverDisplay()
-    {
-        var bounds = (Screen.PrimaryScreen ?? Screen.FromControl(this)).Bounds;
-        if (Bounds != bounds) Bounds = bounds;
-    }
-
-    public void SetPresentation(bool showFullScreen)
-    {
-        if (fullScreen == showFullScreen)
-        {
-            if (fullScreen) CoverDisplay();
-            return;
-        }
-        var wasVisible = Visible;
-        fullScreen = showFullScreen;
-        if (fullScreen)
-        {
-            windowedState = WindowState;
-            windowedBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-            if (!wasVisible)
-            {
-                var area = (Screen.PrimaryScreen ?? Screen.FromControl(this)).WorkingArea;
-                windowedBounds.Size = new Size(Math.Min(windowedBounds.Width, area.Width),
-                    Math.Min(windowedBounds.Height, area.Height));
-                windowedBounds.Location = new Point(area.Left + (area.Width - windowedBounds.Width) / 2,
-                    area.Top + (area.Height - windowedBounds.Height) / 2);
-            }
-            StartPosition = FormStartPosition.Manual;
-            WindowState = FormWindowState.Normal;
-            ControlBox = false;
-            MinimizeBox = false;
-            MaximizeBox = false;
-            FormBorderStyle = FormBorderStyle.None;
-            TopMost = true;
-            CoverDisplay();
-        }
-        else
-        {
-            TopMost = false;
-            FormBorderStyle = FormBorderStyle.Sizable;
-            ControlBox = true;
-            MinimizeBox = true;
-            MaximizeBox = true;
-            Bounds = windowedBounds;
-            WindowState = windowedState;
-        }
-        if (wasVisible && !Visible) Show();
-        if (wasVisible && fullScreen) Activate();
-    }
-
-    protected override CreateParams CreateParams
-    {
-        get
-        {
-            var parameters = base.CreateParams;
-            parameters.ClassStyle |= NoCloseSystemMenu;
-            return parameters;
-        }
-    }
-
-    protected override void OnFormClosing(FormClosingEventArgs e)
-    {
-        if (e.CloseReason == CloseReason.UserClosing && !ending) e.Cancel = true;
-        base.OnFormClosing(e);
-    }
-
-    public void EndBroadcast()
-    {
-        ending = true;
-        Close();
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing) ClearSnapshot();
-        base.Dispose(disposing);
     }
 }

@@ -234,6 +234,7 @@ internal static partial class Installer
         {
             report(new(57, newLab ? "กำลังเตรียมข้อมูลห้องเรียน" : "กำลังใช้ข้อมูลห้องเรียนเดิม"));
             if (newLab) CreateLab(choice, origin, account, schoolLookup);
+            else ExpandInstalledRoom(report, 59);
             report(new(64, $"กำลังเปิดพอร์ต {ProductIdentity.Name} สำหรับ LAN"));
             RunPowerShell("firewall", choice, snapshot);
             report(new(72, "กำลังทดสอบเปิดโปรแกรมและเซิร์ฟเวอร์เบื้องหลัง"));
@@ -391,7 +392,8 @@ internal static partial class Installer
             Run(SystemFile("icacls.exe"), [temporaryLab, "/inheritance:r", "/grant:r", $"*{UserSid}:(OI)(CI)F",
             "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"]);
             var server = TeacherServerExecutable();
-            Run(server, [account is null ? "--initialize" : "--initialize-account", temporaryLab, origin, "30"],
+            Run(server, [account is null ? "--initialize" : "--initialize-account", temporaryLab, origin,
+                StationEnrollment.RoomCapacity.ToString(System.Globalization.CultureInfo.InvariantCulture)],
                 input: account is null ? null : JsonSerializer.Serialize(account, Config.Json));
             if (schoolLookup is not null)
             {
@@ -417,7 +419,8 @@ internal static partial class Installer
                 Path.Combine(App(TeacherRoot), "Media", "mediamtx.exe"), Path.Combine(App(TeacherRoot), "Media", "mediamtx.yaml"));
             var profiles = Path.Combine(temporaryLab, "stations");
             Directory.CreateDirectory(profiles);
-            foreach (var file in Directory.EnumerateFiles(temporaryLab, "pc??.json"))
+            foreach (var file in Directory.EnumerateFiles(temporaryLab, "pc*.json")
+                .Where(file => StationEnrollment.DeviceId(Path.GetFileNameWithoutExtension(file)) != null))
             {
                 var agent = Config.Read([file], "student.json");
                 WriteJson(Path.Combine(profiles, Path.GetFileName(file)), agent with { CertificateSha256 = pin });
@@ -437,6 +440,13 @@ internal static partial class Installer
             }
         }
         finally { DeleteStage(temporaryLab); }
+    }
+
+    private static void ExpandInstalledRoom(Action<InstallProgress> report, int percent)
+    {
+        if (!HasTeacherAccount) return;
+        report(new(percent, $"กำลังตรวจสอบและขยายห้องให้รองรับ {StationEnrollment.RoomCapacity} เครื่อง"));
+        Run(TeacherServerExecutable(), ["--expand-room", Path.Combine(Lab, "server.json")]);
     }
 
     private static string TeacherServerExecutable() =>

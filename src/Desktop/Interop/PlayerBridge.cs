@@ -30,6 +30,7 @@ internal sealed class PlayerBridge
     private (string Title, string Detail, string Tone)? viewerStatus;
 
     public event Action<PlayerMessage>? MessageReceived;
+    public bool IsReady => ready;
 
     public PlayerBridge(CoreWebView2 web, Uri origin, string? certificateSha256 = null, bool expanded = false,
         bool presentation = false)

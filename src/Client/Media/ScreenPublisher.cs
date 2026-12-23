@@ -9,6 +9,7 @@ public sealed class ScreenPublisher : IDisposable
     private readonly string? certificateSha256;
     private readonly bool gdiCapture;
     private Process? process;
+    private CancellationTokenSource? framePump;
     private ChildProcessLifetime? job;
     private WhipRelay? relay;
     private volatile bool video;
@@ -31,9 +32,12 @@ public sealed class ScreenPublisher : IDisposable
         this.gdiCapture = gdiCapture;
     }
 
-    public void Start(Uri origin, MediaTicket ticket, string mode, nint window = default, bool separateCursor = false)
+    public void Start(Uri origin, MediaTicket ticket, string mode, nint window = default, bool separateCursor = false,
+        Func<CancellationToken, IAsyncEnumerable<byte[]>>? windowFrames = null)
     {
         Stop();
+        if (windowFrames != null && (window == 0 || mode != "broadcast"))
+            throw new ArgumentException("Window frames require a selected broadcast window.");
         Mode = mode;
         CursorSeparated = separateCursor;
         var (width, height, fps, bitrate, buffer, preset) = mode switch
@@ -48,6 +52,7 @@ public sealed class ScreenPublisher : IDisposable
         {
             CreateNoWindow = true,
             UseShellExecute = false,
+            RedirectStandardInput = windowFrames != null,
             RedirectStandardError = true,
             RedirectStandardOutput = true
         };
@@ -64,10 +69,12 @@ public sealed class ScreenPublisher : IDisposable
         var drawCursor = separateCursor ? "0" : "1";
         var usesDuplication = window == 0 && !gdiCapture && !useGdiFallback;
         var usesHardwareEncoder = usesDuplication && !useSoftwareFallback && mode is ("focus" or "focus-native");
-        string[] source = usesDuplication
+        string[] source = windowFrames != null
+            ? ["-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", rate, "-probesize", "32", "-analyzeduration", "0",
+                "-i", "pipe:0", "-vf", scale] :
+            window != 0 ? WindowCapture.Input(window, fps, scale, !separateCursor) : usesDuplication
             ? ["-filter_complex", $"ddagrab=output_idx=0:framerate={fps}:draw_mouse={drawCursor},hwdownload,format=bgra,{scale}"]
-            : ["-f", "gdigrab", "-draw_mouse", drawCursor, "-framerate", rate, "-i",
-                window == 0 ? "desktop" : $"hwnd={window.ToInt64()}", "-vf", scale];
+            : ["-f", "gdigrab", "-draw_mouse", drawCursor, "-framerate", rate, "-i", "desktop", "-vf", scale];
         string[] encoder = usesHardwareEncoder
             ? ["-c:v", "h264_qsv", "-preset", "veryfast", "-async_depth", "1", "-look_ahead", "0",
                 "-profile:v", "baseline", "-pix_fmt", "nv12"]
@@ -119,6 +126,13 @@ public sealed class ScreenPublisher : IDisposable
             process = instance;
             instance.BeginOutputReadLine();
             instance.BeginErrorReadLine();
+            if (windowFrames != null)
+            {
+                framePump = new CancellationTokenSource();
+                var token = framePump.Token;
+                var input = instance.StandardInput.BaseStream;
+                _ = Task.Run(() => PumpFrames(input, windowFrames, token));
+            }
         }
         catch
         {
@@ -135,12 +149,31 @@ public sealed class ScreenPublisher : IDisposable
         }
     }
 
+    private static async Task PumpFrames(Stream input, Func<CancellationToken, IAsyncEnumerable<byte[]>> frames,
+        CancellationToken stop)
+    {
+        try
+        {
+            await foreach (var jpeg in frames(stop))
+                await input.WriteAsync(jpeg, stop);
+        }
+        catch (Exception e) when (e is OperationCanceledException or IOException or InvalidOperationException) { }
+        finally
+        {
+            // EOF stops the encoder and lets the next plan refresh retry the same HWND.
+            try { input.Dispose(); } catch (IOException) { }
+        }
+    }
+
     private static bool DesktopDuplicationFailed(string line) =>
         line.Contains("ddagrab", StringComparison.OrdinalIgnoreCase) ||
         line.Contains("hwdownload", StringComparison.OrdinalIgnoreCase);
 
     public void Stop()
     {
+        framePump?.Cancel();
+        framePump?.Dispose();
+        framePump = null;
         var previous = process;
         process = null;
         Mode = "off";

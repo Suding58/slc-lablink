@@ -36,8 +36,13 @@ function rememberFrame(feed, source, width, height, force = false) {
     feed.snapshot.width = w;
     feed.snapshot.height = h;
   }
-  feed.snapshot.getContext('2d', { alpha: false }).drawImage(source, 0, 0, w, h);
   feed.nextSnapshot = now + (presentation ? 350 : 800);
+  try {
+    feed.snapshot.getContext('2d', { alpha: false })?.drawImage(source, 0, 0, w, h);
+  } catch {
+    // A detached video or lost canvas must not break the next frame callback or reconnect.
+    feed.snapshot.width = 0;
+  }
 }
 
 function state(feed, value) {
@@ -203,7 +208,7 @@ async function connect(feed) {
 function retry(feed, delay = 1300) {
   disposeConnection(feed);
   if (feed.state === 'live') {
-    feed.waitingSince = performance.now() - (isStationViewer(feed) ? 650 : 0);
+    feed.waitingSince = performance.now() - (isStationViewer(feed) || presentation ? 650 : 0);
     feed.nextFallbackPoll = 0;
   }
   if (!feed.imageUrl) state(feed, waitingState(feed));
@@ -213,9 +218,16 @@ function retry(feed, delay = 1300) {
   }, delay);
 }
 
+function presentationFrame(feed) {
+  if (!presentation || performance.now() < feed.nextFrameReport) return;
+  feed.nextFrameReport = performance.now() + 1000;
+  post({ kind: 'frame', id: feed.spec.id, state: feed.state });
+}
+
 function reportFrame(feed) {
   if (feed.closed) return;
-  if (feed.pc) {
+  feed.video.requestVideoFrameCallback?.(() => reportFrame(feed));
+  if (feed.pc && feed.video.srcObject && feed.video.videoWidth && feed.video.videoHeight) {
     feed.lastFrame = performance.now();
     feed.hadImage = true;
     rememberFrame(feed, feed.video, feed.video.videoWidth, feed.video.videoHeight);
@@ -224,8 +236,8 @@ function reportFrame(feed) {
       state(feed, 'live');
       sizeVideo(feed);
     }
+    presentationFrame(feed);
   }
-  feed.video.requestVideoFrameCallback(() => reportFrame(feed));
 }
 
 function clearFallback(feed) {
@@ -246,7 +258,7 @@ async function pollFallback(feed) {
     state(feed, waitingState(feed));
   }
   if (feed.closed || feed.spec.offline || feed.spec.paused || !(feed.spec.path === 'teacher' || feed.spec.path.startsWith('desk-')) || feed.state === 'live' ||
-      feed.pollingFallback || now - feed.waitingSince < (focusedStation ? 650 : 3900) || now < feed.nextFallbackPoll) return;
+      feed.pollingFallback || now - feed.waitingSince < (focusedStation || presentation ? 650 : 3900) || now < feed.nextFallbackPoll) return;
   feed.pollingFallback = true;
   feed.nextFallbackPoll = now + (focusedStation ? 25 : 500);
   const path = feed.spec.path;
@@ -456,7 +468,7 @@ function create(spec) {
   node.append(body, label);
   const feed = { spec, node, video, image, snapshot, snapshotLabel, cursor, badge, badgeIcon, badgeTitle, badgeDetail, liveDot,
     caption, identity, more, lastFrame: 0, hadImage: false, waitingSince: performance.now(), nextFallbackPoll: 0,
-    nextStats: 0, nextSnapshot: 0 };
+    nextStats: 0, nextSnapshot: 0, nextFrameReport: 0 };
   image.addEventListener('load', () => {
     if (!feed.imageUrl || image.src !== feed.imageUrl || feed.spec.paused) return;
     rememberFrame(feed, image, image.naturalWidth, image.naturalHeight);
@@ -464,6 +476,7 @@ function create(spec) {
     feed.hadImage = true;
     image.hidden = false;
     state(feed, 'fallback');
+    presentationFrame(feed);
     sizeVideo(feed);
   });
   more.addEventListener('click', event => {
@@ -480,7 +493,8 @@ function create(spec) {
     event.preventDefault();
     openTileMenu(feed, event.clientX, event.clientY);
   });
-  video.requestVideoFrameCallback(() => reportFrame(feed));
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(() => reportFrame(feed));
+  else video.addEventListener('timeupdate', () => reportFrame(feed));
   video.addEventListener('resize', () => sizeVideo(feed));
   function point(event) {
     if (!feed.spec.control || !['live', 'fallback'].includes(feed.state)) return null;
@@ -728,7 +742,7 @@ setInterval(() => {
     if (feed.node.hidden || feed.spec.paused) continue;
     const now = performance.now();
     const focusedStation = isStationViewer(feed);
-    const frameTimeout = focusedStation && feed.state === 'live' ? 1800 : 8000;
+    const frameTimeout = (focusedStation || presentation) && feed.state === 'live' ? 1800 : 8000;
     if (feed.pc && now - feed.lastFrame > frameTimeout) retry(feed);
     void pollFallback(feed);
     if (focusedStation) void pollCursor(feed);

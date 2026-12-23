@@ -88,7 +88,7 @@ public partial class ManagementWindow : UserControl, IDisposable
         if (Targets.ItemsSource is not null && currentDesks.SequenceEqual(desks)) return;
         selection ??= Selected().Select(desk => desk.Id).ToArray();
         currentDesks = desks;
-        var rows = desks.OrderBy(desk => desk.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(desk => desk.Id)
+        var rows = desks.OrderBy(desk => desk.Name, MainWindow.OverviewNames).ThenBy(desk => desk.Id)
             .Select(desk => new DeskChoice(desk.Id, desk.Name, desk.Address, desk.Online,
             desk.ServiceIssue is not null ? $"รอซ่อม · {desk.ServiceIssue}" : !desk.Online ? "ออฟไลน์" : desk.Entry == EntryState.Waiting ? "รอใส่รหัส" :
                 desk.Entry == EntryState.Guest ? "เข้าแบบไม่ระบุเลข" : desk.Management ? "ออนไลน์" : "รออัปเดต",
@@ -304,7 +304,7 @@ public partial class ManagementWindow : UserControl, IDisposable
 
     private async void OnUpdateProgram(object sender, RoutedEventArgs e)
     {
-        var targets = Selected().OrderBy(desk => desk.Name, StringComparer.CurrentCultureIgnoreCase).ThenBy(desk => desk.Id).ToArray();
+        var targets = Selected().OrderBy(desk => desk.Name, MainWindow.OverviewNames).ThenBy(desk => desk.Id).ToArray();
         if (targets.Length == 0) { WindowFeedback.Show(this, "เลือกเครื่องที่จะอัปเดตก่อน"); return; }
         LanRelease release;
         var updateButton = sender as Button;

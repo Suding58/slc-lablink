@@ -27,10 +27,13 @@ public static class TeacherCredentials
 }
 public sealed record StudentLogin(string StudentId)
 {
+    public const int OfflineGraceSeconds = 12;
     public static bool IsValidId(string? id) => id is { Length: >= 1 and <= 20 } && id.All(char.IsAsciiDigit);
 }
 public sealed record TeacherToken(string Token);
 public sealed record StudentSession(string Id, string User);
+public sealed record StudentLoginConflict(string StationName);
+public sealed record StudentLogout(string SessionId);
 public sealed record StudentPulse(string? SessionId, bool Video, string? VideoError, bool ExtendedViewer = false,
     bool PresentationModes = false, bool LockControls = false, StationLocks AppliedLocks = StationLocks.None,
     bool Management = false, bool WebManagement = false, string? WebRevision = null, bool WebRuleFailed = false,
@@ -49,7 +52,8 @@ public enum EntryState { Unknown, Waiting, Student, Guest }
 public sealed record StationState(string Capture, bool Control, bool Broadcast, bool BroadcastFullScreen = false,
     StationLocks Locks = StationLocks.None, ScreenNotice? Notice = null, string? RoomName = null, bool FallbackCapture = false,
     string? AdministratorStationName = null, bool SeparateCursor = false, PowerOrder? Power = null,
-    int? LockSeconds = null, StationLocks RestoreLocks = StationLocks.None, Guid? BroadcastSnapshot = null);
+    int? LockSeconds = null, StationLocks RestoreLocks = StationLocks.None, Guid? BroadcastSnapshot = null,
+    bool SessionRejected = false);
 
 [Flags]
 public enum StationLocks
@@ -171,10 +175,10 @@ public static class Config
 
     public static AgentConfig ValidateStationProfile(AgentConfig config)
     {
-        if (config.DeviceId is not { Length: 4 } id || !id.StartsWith("pc", StringComparison.Ordinal) ||
-            !id[2..].All(char.IsAsciiDigit) || config.DeviceKey is not { Length: 48 } key || !key.All(Uri.IsHexDigit) ||
+        if (config.DeviceId is not { } id || StationEnrollment.DeviceId(id) != id ||
+            config.DeviceKey is not { Length: 48 } key || !key.All(Uri.IsHexDigit) ||
             config.CertificateSha256 is not { } pin || !TlsPin.Valid(pin))
-            throw new InvalidDataException("เลือกไฟล์ pcNN.json ที่สร้างจากเครื่องผู้ดูแล และมีข้อมูลยืนยันตัวตนกับเซิร์ฟเวอร์");
+            throw new InvalidDataException("เลือกไฟล์ตั้งค่าเครื่อง PC01–PC100 ที่สร้างจากเครื่องผู้ดูแลและมีข้อมูลยืนยันตัวตน");
         return config;
     }
 }
@@ -206,6 +210,25 @@ public sealed class ClassroomApi : IDisposable
         using var response = await Send(HttpMethod.Get, path, null, stop);
         return (await response.Content.ReadFromJsonAsync<T>(cancellationToken: stop)) ??
             throw new InvalidDataException("Empty server response.");
+    }
+
+    public async Task<(StudentSession? Session, string? ActiveStation)> SignInStudent(StudentLogin login, CancellationToken stop)
+    {
+        using var response = await SendContent(HttpMethod.Post, "api/station/login", JsonContent.Create(login), stop,
+            allowConflict: true);
+        if (response.StatusCode == System.Net.HttpStatusCode.Conflict)
+        {
+            // Earlier servers return an empty 409 without a station label.
+            if (response.Content.Headers.ContentLength == 0) return (null, null);
+            try
+            {
+                var conflict = await response.Content.ReadFromJsonAsync<StudentLoginConflict>(cancellationToken: stop);
+                return (null, StationEnrollment.StationName(conflict?.StationName));
+            }
+            catch (JsonException) { return (null, null); }
+        }
+        var session = await response.Content.ReadFromJsonAsync<StudentSession>(cancellationToken: stop);
+        return (session ?? throw new InvalidDataException("Empty login response."), null);
     }
 
     public async Task<T> Post<T>(string path, object body, CancellationToken stop = default)
@@ -240,11 +263,27 @@ public sealed class ClassroomApi : IDisposable
         using var response = await SendContent(HttpMethod.Post, path, content, stop);
     }
 
+    // Use the short-lived read ticket, never the station credential, even during player recovery.
+    public async Task<byte[]?> ReadBroadcastFrame(MediaTicket ticket, CancellationToken stop)
+    {
+        if (ticket.Path != "teacher") throw new ArgumentException("Expected a broadcast ticket.", nameof(ticket));
+        using var request = new HttpRequestMessage(HttpMethod.Get, "api/media/fallback/teacher");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ticket.Token);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        deadline.CancelAfter(TimeSpan.FromSeconds(2));
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        if (response.StatusCode == System.Net.HttpStatusCode.NoContent) return null;
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentType?.MediaType != "image/jpeg") return null;
+        await response.Content.LoadIntoBufferAsync(256 * 1024, deadline.Token);
+        return await response.Content.ReadAsByteArrayAsync(deadline.Token);
+    }
+
     private Task<HttpResponseMessage> Send(HttpMethod method, string path, object? body, CancellationToken stop) =>
         SendContent(method, path, body is null ? null : JsonContent.Create(body), stop);
 
     private async Task<HttpResponseMessage> SendContent(HttpMethod method, string path, HttpContent? content,
-        CancellationToken stop, bool stream = false, TimeSpan? timeout = null)
+        CancellationToken stop, bool stream = false, TimeSpan? timeout = null, bool allowConflict = false)
     {
         using var request = new HttpRequestMessage(method, path);
         if (Token is { } token)
@@ -254,7 +293,8 @@ public sealed class ClassroomApi : IDisposable
         deadline.CancelAfter(timeout ?? requestTimeout);
         var response = await http.SendAsync(request,
             stream ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, deadline.Token);
-        if (response.IsSuccessStatusCode) return response;
+        if (response.IsSuccessStatusCode || (allowConflict && response.StatusCode == System.Net.HttpStatusCode.Conflict))
+            return response;
         var statusCode = response.StatusCode;
         response.Dispose();
         throw new HttpRequestException($"Server returned {(int)statusCode}.", null, statusCode);

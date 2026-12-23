@@ -61,7 +61,7 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
         var assigned = seats.Select(seat => seat.Device).ToHashSet(StringComparer.Ordinal);
         var occupied = seats.Select(seat => seat.Cell).OfType<RoomCell>().ToHashSet();
         var next = 0;
-        foreach (var (id, desk) in paired.OrderBy(item => item.Key, StringComparer.Ordinal))
+        foreach (var (id, desk) in paired.OrderBy(item => item.Key.Length).ThenBy(item => item.Key, StringComparer.Ordinal))
         {
             if (assigned.Contains(id)) continue;
             RoomCell? cell = null;
@@ -76,7 +76,8 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
             }
             seats.Add(new RoomSeat(id, desk.PairingId!.Value, cell?.Row ?? -1, cell?.Column ?? -1));
         }
-        return new(state.MapRevision, settings, seats.OrderBy(seat => seat.Device, StringComparer.Ordinal).ToArray());
+        return new(state.MapRevision, settings, seats.OrderBy(seat => seat.Device.Length)
+            .ThenBy(seat => seat.Device, StringComparer.Ordinal).ToArray());
     }
 
     private static bool ValidIssue(string? issue) => issue is null ||
@@ -314,7 +315,7 @@ sealed class RoomWorkflow(School school, Room room, StationPairings pairings, Ti
     {
         var paired = Paired();
         lock (gate) return power.Values.Where(item => Matches(paired, item.Order.Device, item.Pairing))
-            .Select(View).OrderBy(item => item.Device, StringComparer.Ordinal).ToArray();
+            .Select(View).OrderBy(item => item.Device.Length).ThenBy(item => item.Device, StringComparer.Ordinal).ToArray();
     }
 
     private PowerServiceObservation? ActivePowerService(Desk desk) =>

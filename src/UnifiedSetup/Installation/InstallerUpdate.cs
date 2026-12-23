@@ -154,6 +154,7 @@ internal static partial class Installer
             Version.Parse(release.Version) <= new Version(installed.ToString(3)))
             throw new InvalidDataException("เลือกได้เฉพาะชุดอัปเดตที่ใหม่กว่ารุ่นปัจจุบัน");
         report(new(5, "กำลังตรวจความพร้อมก่อนอัปเดต"));
+        if (role == "student") await StationServiceHealth.EnsureReady().ConfigureAwait(false);
         if (remoteStudent)
         {
             if (WebViewVersion() is null) throw new InvalidOperationException("ไม่พบ Microsoft Edge WebView2 Runtime");
@@ -218,6 +219,7 @@ internal static partial class Installer
                 release.DisplayVersion is { } display && ExecutableFileVersion(target)?.ToString(3) != display)
                 throw new InvalidDataException("แพ็กเกจเป็นคนละรุ่นหรือคนละบทบาท");
 
+            if (role == "student") await StationServiceHealth.EnsureReady().ConfigureAwait(false);
             using var teacherOperation = role == "teacher" ? AcquireTeacherMaintenance() : null;
             using var maintenance = role == "student" ? AcquireStudentMaintenance() : null;
             bool restartPrevious = false;
@@ -239,6 +241,7 @@ internal static partial class Installer
                     },
                     () =>
                     {
+                        if (role == "teacher") ExpandInstalledRoom(report, 70);
                         report(new(73, "กำลังทดสอบเปิดโปรแกรมเบื้องหลัง"));
                         VerifyAppStartup(role, ExecutableFor(role, App(root)));
                         if (role == "student") RegisterStudentGuard(keepProgram: true);

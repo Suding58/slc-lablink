@@ -48,7 +48,8 @@ public partial class MainWindow : Window
     private int viewerRevision;
     private bool broadcast;
     private bool broadcastFullScreen;
-    private nint broadcastWindow;
+    private BroadcastSource broadcastSource;
+    private WindowFrames? compatibilityFrames;
     private bool refreshing;
     private bool refreshingChat;
     private bool refreshAgain;
@@ -192,7 +193,13 @@ public partial class MainWindow : Window
             var revision = viewerRevision;
             var currentBroadcast = broadcast;
             var currentFullScreen = currentBroadcast && broadcastFullScreen;
-            var currentLive = BroadcastLives && !broadcastControlsOpen;
+            var sourceProblem = BroadcastLives && !broadcastControlsOpen ? broadcastSource.Problem : null;
+            var currentLive = BroadcastLives && !broadcastControlsOpen && sourceProblem is null;
+            if (sourceProblem is not null)
+            {
+                publisher.Stop();
+                StopBroadcastFallback();
+            }
             var stills = broadcastSnapshots.Select(item => new BroadcastStill(item.Key, item.Value.Id)).ToArray();
             var snapshots = broadcastSnapshots.Values.DistinctBy(snapshot => snapshot.Id).ToArray();
             var shareRevision = broadcastRevision;
@@ -205,14 +212,16 @@ public partial class MainWindow : Window
             lastPlan = DateTimeOffset.UtcNow;
             currentViewer?.SetConnection(true);
 
-            string? broadcastStatus = null;
+            string? broadcastStatus = broadcastSource.Handle != 0 && !publisher.Active && publisher.Error is not null
+                ? "จับภาพหน้าต่างไม่ได้ · ตรวจว่าหน้าต่างต้นทางแสดงเนื้อหาอยู่" : null;
             if (shareRevision == broadcastRevision && currentLive && !publisher.Active)
             {
                 try
                 {
                     var ticket = await api.Post<MediaTicket>("api/media/ticket", new MediaRequest("teacher", "publish"));
-                    if (!closing && credential == api.Token && shareRevision == broadcastRevision)
-                        publisher.Start(api.Origin, ticket, "broadcast", broadcastWindow);
+                    if (!closing && credential == api.Token && shareRevision == broadcastRevision && broadcastSource.Problem is null)
+                        publisher.Start(api.Origin, ticket, "broadcast", broadcastSource.Handle,
+                            windowFrames: compatibilityFrames is { } frames ? frames.Video : null);
                 }
                 catch (Exception error) when (IsTemporary(error) || error is Win32Exception)
                 {
@@ -257,11 +266,13 @@ public partial class MainWindow : Window
             var liveCount = audience.Length - frozenCount;
             var oldStudents = currentBroadcast ? audience.Count(desk => !desk.PresentationModes) : 0;
             var broadcastLabel = currentFullScreen ? "กำลังส่งหน้าจอผู้ดูแลแบบเต็มจอ" : "กำลังส่งหน้าจอผู้ดูแลแบบหน้าต่าง";
+            if (compatibilityFrames != null) broadcastLabel += " · โหมดเข้ากันได้";
             broadcastLabel += $" · ส่งสด {liveCount} เครื่อง";
             if (frozenCount > 0) broadcastLabel += $" · ภาพค้าง {frozenCount} เครื่อง";
             if (oldStudents > 0) broadcastLabel += $" · {oldStudents} เครื่องต้องอัปเดตเพื่อใช้โหมดแชร์รุ่นใหม่";
             broadcastLine = shareRevision == broadcastRevision && currentBroadcast
-                ? !currentLive ? $"กำลังแสดงภาพค้าง · {frozenCount} เครื่อง"
+                ? sourceProblem is not null ? sourceProblem
+                    : !currentLive ? $"กำลังแสดงภาพค้าง · {frozenCount} เครื่อง"
                     : BroadcastFallbackActive ? $"{broadcastLabel} · มีผู้รับผ่าน HTTPS"
                     : broadcastStatus ?? (publisher.Video ? broadcastLabel : "กำลังเริ่มส่งภาพจากเครื่องผู้ดูแล") : null;
             UpdateStrip();
@@ -386,26 +397,12 @@ public partial class MainWindow : Window
 
     private async Task<bool> SelectScreen()
     {
-        var options = new System.Collections.Generic.List<(nint Handle, string Title)> { (0, "หน้าจอหลักทั้งจอ") };
-        foreach (var process in Process.GetProcesses())
-        {
-            using (process)
-            {
-                try
-                {
-                    if (process.Id != Environment.ProcessId && process.MainWindowHandle != 0 &&
-                        !string.IsNullOrWhiteSpace(process.MainWindowTitle) &&
-                        !string.Equals(process.ProcessName, "TextInputHost", StringComparison.OrdinalIgnoreCase))
-                        options.Add((process.MainWindowHandle, process.MainWindowTitle));
-                }
-                catch (Exception error) when (error is Win32Exception or InvalidOperationException) { }
-            }
-        }
+        var options = BroadcastSource.ListWindows();
         var choices = new ListBox
         {
             ItemsSource = options, SelectedIndex = 0, MaxHeight = 190, MinHeight = 92,
-            ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<(nint Handle, string Title)>((item, _) =>
-                Row(10, IconFor(item.Handle == 0 ? "monitor" : "devices"), theme.Text(item.Title, 15)))
+            ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<(BroadcastSource Source, string Title)>((item, _) =>
+                Row(10, IconFor(item.Source.Handle == 0 ? "monitor" : "devices"), theme.Text(item.Title, 15)))
         };
         var mode = new ComboBox
         {
@@ -421,6 +418,10 @@ public partial class MainWindow : Window
         mode.SelectionChanged += (_, _) => UpdateHint();
         UpdateHint();
         var audience = CreateBroadcastAudience(null);
+        var compatibility = new CheckBox
+        {
+            Content = "โหมดเข้ากันได้ · ใช้เมื่อแชร์หน้าต่างแล้วภาพขาว", IsVisible = false
+        };
         var confirm = theme.Action("เริ่มส่งจอ", "screen-share", true);
         confirm.IsDefault = true;
         var cancel = theme.Action("ยกเลิก", "close-circle");
@@ -428,16 +429,28 @@ public partial class MainWindow : Window
         actions.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right;
         var dialog = Dialog("ส่งจอผู้ดูแล", Column(13,
             Row(10, IconFor("screen-share", 27), theme.Text("ส่งจอผู้ดูแล", 25, bold: true)),
-            theme.GlassCard(Column(8, theme.Text("แหล่งภาพ", 17, bold: true), choices), 13, new Thickness(12)),
+            theme.GlassCard(Column(8, theme.Text("แหล่งภาพ", 17, bold: true), choices, compatibility,
+                theme.Text("แชร์ตามแท็บที่เปิดอยู่ในหน้าต่างนั้น หากต้องการแชร์แท็บเดียว ให้ลากแท็บออกเป็นหน้าต่างแยกก่อนเลือก", 13, theme.Muted)),
+                13, new Thickness(12)),
             theme.GlassCard(Column(8, theme.Text("รูปแบบการรับชม", 17, bold: true), mode, hint), 13, new Thickness(12)),
             audience.View,
             actions));
         dialog.Width = 555;
         dialog.Icon = WindowIcon();
-        choices.SelectionChanged += (_, _) => confirm.IsEnabled = choices.SelectedIndex >= 0;
+        choices.SelectionChanged += (_, _) =>
+        {
+            confirm.IsEnabled = choices.SelectedIndex >= 0;
+            compatibility.IsVisible = choices.SelectedIndex > 0;
+        };
         cancel.Click += (_, _) => dialog.Close(false);
         confirm.Click += (_, _) =>
         {
+            if (choices.SelectedIndex < 0) return;
+            if (options[choices.SelectedIndex].Source.Problem is { } problem)
+            {
+                audience.Hint.Text = problem;
+                return;
+            }
             if (audience.ReadTargets() is { Length: 0 })
             {
                 audience.Hint.Text = "เลือกอย่างน้อยหนึ่งเครื่อง";
@@ -446,7 +459,21 @@ public partial class MainWindow : Window
             dialog.Close(true);
         };
         if (!await dialog.ShowDialog<bool>(this) || choices.SelectedIndex < 0 || mode.SelectedIndex < 0) return false;
-        broadcastWindow = options[choices.SelectedIndex].Handle;
+        broadcastSource = options[choices.SelectedIndex].Source;
+        broadcastSource.Present();
+        try
+        {
+            compatibilityFrames = await WindowFrames.Select(broadcastSource, captureExecutable,
+                compatibility.IsChecked == true, lifetime.Token);
+            if (compatibilityFrames != null)
+                Program.Journal.Write("broadcast_window_compatibility", reason: compatibility.IsChecked == true ? "selected" : "automatic");
+        }
+        catch (InvalidOperationException failure)
+        {
+            ShowFeedback(failure.Message);
+            Program.Journal.Write("broadcast_window_probe_failed", error: failure);
+            return false;
+        }
         broadcastFullScreen = mode.SelectedIndex == 1;
         broadcastTargets = audience.ReadTargets();
         return true;

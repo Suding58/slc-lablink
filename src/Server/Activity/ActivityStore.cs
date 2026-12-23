@@ -20,6 +20,9 @@ sealed class ActivityStore
             CREATE TABLE IF NOT EXISTS sessions (
                 id TEXT PRIMARY KEY, device TEXT NOT NULL, student TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS current_sessions (
+                device TEXT PRIMARY KEY, student TEXT NOT NULL UNIQUE, id TEXT NOT NULL UNIQUE
+            );
             CREATE TABLE IF NOT EXISTS verified_students (
                 student TEXT PRIMARY KEY, expires INTEGER NOT NULL
             );
@@ -110,7 +113,10 @@ sealed class ActivityStore
         lock (writer)
         {
             using var connection = Open();
-            using var command = Command(connection, "DELETE FROM connected_stations WHERE device=$device");
+            using var command = Command(connection, """
+                DELETE FROM current_sessions WHERE device=$device;
+                DELETE FROM connected_stations WHERE device=$device;
+                """);
             command.Parameters.AddWithValue("$device", device);
             command.ExecuteNonQuery();
         }
@@ -225,6 +231,14 @@ sealed class ActivityStore
             add.Parameters.AddWithValue("$device", device);
             add.Parameters.AddWithValue("$student", student);
             add.ExecuteNonQuery();
+            // Supersede either previous owner atomically, without deleting history needed by offline logs.
+            using var claim = Command(connection, """
+                INSERT OR REPLACE INTO current_sessions (device,student,id) VALUES ($device,$student,$id)
+                """, transaction);
+            claim.Parameters.AddWithValue("$device", device);
+            claim.Parameters.AddWithValue("$student", student);
+            claim.Parameters.AddWithValue("$id", id);
+            claim.ExecuteNonQuery();
             Insert(connection, transaction, device,
                 new Activity(id, "login", null, id, DateTimeOffset.UtcNow), student);
             transaction.Commit();
@@ -232,11 +246,26 @@ sealed class ActivityStore
         }
     }
 
-    public string? Student(string device, string? session)
+    public Dictionary<string, StudentSession> CurrentSessions()
     {
-        if (session is null) return null;
         using var connection = Open();
-        return Resolve(connection, null, device, session);
+        using var command = Command(connection, "SELECT device,id,student FROM current_sessions");
+        using var rows = command.ExecuteReader();
+        var result = new Dictionary<string, StudentSession>(StringComparer.Ordinal);
+        while (rows.Read()) result.Add(rows.GetString(0), new(rows.GetString(1), rows.GetString(2)));
+        return result;
+    }
+
+    public void SignOut(string device, string session)
+    {
+        lock (writer)
+        {
+            using var connection = Open();
+            using var command = Command(connection, "DELETE FROM current_sessions WHERE device=$device AND id=$id");
+            command.Parameters.AddWithValue("$device", device);
+            command.Parameters.AddWithValue("$id", session);
+            command.ExecuteNonQuery();
+        }
     }
 
     public bool Append(string device, Activity[] items)

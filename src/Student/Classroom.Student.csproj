@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <InternalsVisibleTo Include="GuestEntrySmoke" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
     <ProjectReference Include="..\Client\Classroom.Client.csproj" />
     <ProjectReference Include="..\Desktop\Classroom.DesktopUi.csproj" />

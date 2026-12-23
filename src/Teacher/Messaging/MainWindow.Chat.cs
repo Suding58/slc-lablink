@@ -224,7 +224,7 @@ public partial class MainWindow
             return new ConversationRow(desk.Id, desk.Name, desk.Online, desk.StudentLabel(), draft is not null ? $"ฉบับร่าง · {draft}" :
                 msg is null ? (desk.Online ? "ยังไม่มีข้อความ" : "ออฟไลน์") :
                 (msg.FromAdministrator ? "ฉัน · " : "") + msg.Message, msg?.Occurred, unread, draft is not null);
-        }).OrderByDescending(item => item.Updated).ThenBy(item => item.Id, StringComparer.Ordinal).ToArray();
+        }).OrderByDescending(item => item.Updated).ThenBy(item => item.Id, OverviewNames).ToArray();
         allConversations.Content = $"ทั้งหมด {all.Length}";
         unreadConversations.Content = $"ยังไม่อ่าน {all.Count(item => item.Unread > 0)}";
         var items = all.Where(item => (!unreadChatOnly || item.Unread > 0) &&

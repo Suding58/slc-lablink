@@ -1,6 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WindowsForms" />
     <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
     <ProjectReference Include="..\Client\Classroom.Client.csproj" />
     <ProjectReference Include="..\Desktop\Classroom.DesktopUi.csproj" />

@@ -10,6 +10,7 @@ const [serverExe, mediaExe, ffmpegExe, playwright] = process.argv.slice(2).map(x
 if (!playwright) throw new Error('Usage: node tests/smoke.mjs <server.exe> <mediamtx.exe> <ffmpeg.exe> <playwright-core directory>');
 const withDesktop = process.argv.includes('--desktop');
 const withHardware = process.argv.includes('--hardware');
+const lastId = process.argv.includes('--pc100') ? 'pc100' : 'pc02';
 const { chromium } = await import(pathToFileURL(resolve(playwright, 'index.mjs')));
 await mkdir('test-work', { recursive: true });
 const lab = await mkdtemp(resolve('test-work', 'lab-'));
@@ -68,7 +69,7 @@ function publish(ticket, source, rate) {
 }
 
 try {
-  const init = start(serverExe, ['--initialize', lab, origin, '2']);
+  const init = start(serverExe, ['--initialize', lab, origin, String(Number(lastId.slice(2)))]);
   const initExit = await new Promise((done, fail) => { init.once('exit', done); init.once('error', fail); });
   assert.equal(initExit, 0);
   for (const name of ['server.json', 'credentials.json']) {
@@ -78,7 +79,7 @@ try {
     await writeFile(file, JSON.stringify(config), 'utf8');
   }
   const configured = JSON.parse(await readFile(resolve(lab, 'server.json'), 'utf8'));
-  const pairings = Object.fromEntries(configured.devices.map(device => [device.id,
+  const pairings = Object.fromEntries(configured.devices.filter(d => d.id === 'pc01' || d.id === lastId).map(device => [device.id,
     { id: randomUUID(), keyHash: device.keyHash, pairedAt: new Date().toISOString() }]));
   await writeFile(resolve(lab, 'activity.pairings.json'), JSON.stringify(pairings));
   start(serverExe, [], { CLASSROOM_CONFIG: resolve(lab, 'server.json'), STUDENT_LOOKUP_API_KEY: '' }, 'ASP.NET');
@@ -89,7 +90,7 @@ try {
     catch { return false; }
   }, 'ASP.NET did not come online');
 
-  const configs = await Promise.all(['credentials.json', 'pc01.json', 'pc02.json']
+  const configs = await Promise.all(['credentials.json', 'pc01.json', lastId + '.json']
     .map(async path => JSON.parse(await readFile(resolve(lab, path), 'utf-8'))));
   const [credentials, d1, d2] = configs;
   const devices = [d1, d2].map(d => d.deviceId + '.' + d.deviceKey);
@@ -125,6 +126,7 @@ try {
   const anonymous = entry('app', 'notepad', null);
   await pulse(devices[0]);
   assert.equal((await api('/api/teacher/desks', { token: owner }))[0].student, null);
+  assert.equal((await pulse(devices[0], first.id)).sessionRejected, true, 'a logged-out session cannot resume');
   const second = await login(1);
   await pulse(devices[0], second.id);
   const latest = entry('app', 'calc', second.id);
@@ -145,7 +147,7 @@ try {
   let broadcastAudience = null;
   let broadcastStills = [];
   const plan = (control = true, broadcastFullScreen = false) => api('/api/teacher/plan', {
-    token: owner, body: { desks: ['pc01', 'pc02'], focus: 'pc01', control, broadcast: true,
+    token: owner, body: { desks: ['pc01', lastId], focus: 'pc01', control, broadcast: true,
       nativeResolution: true, broadcastFullScreen, broadcastTargets: broadcastAudience, broadcastStills }, status: 204
   });
   const input = (device, body, status) => api('/api/teacher/input/' + device, { token: owner, body, status });
@@ -176,7 +178,7 @@ try {
       locks: [{ device: d1.deviceId, locks: 1 }] }, status: 204
   });
   const receiverPulse = token => api('/api/station/pulse', {
-    token, body: { video: false, presentationModes: true, lockControls: true }
+    token, body: { sessionId: token === devices[0] ? second.id : null, video: false, presentationModes: true, lockControls: true }
   });
   const snapshot = async () => {
     const id = randomUUID();
@@ -263,7 +265,7 @@ try {
   assert.equal((await sendCopiedFile(owner, 'pc01')).status, 403);
   await plan();
   assert.equal((await pulse(devices[0], second.id, true)).control, true);
-  await input('pc02', wheel, 403);
+  await input(lastId, wheel, 403);
   await input('pc01', wheel, 204);
   await input('pc01', drag, 204);
   await input('pc01', { ...drag, endX: 1.1 }, 400);
@@ -271,11 +273,11 @@ try {
   await api('/api/station/pulse', { token: devices[0], body: {
     sessionId: second.id, video: true, extendedViewer: true, clipboardTools: true, largeFileTransfers: true, management: true
   } });
-  await input('pc02', pasteText, 403);
+  await input(lastId, pasteText, 403);
   await input('pc01', { ...pasteText, clipboardText: 'a'.repeat(8193) }, 400);
   await input('pc01', pasteText, 204);
   assert.equal((await sendCopiedFile(devices[0], 'pc01')).status, 403);
-  assert.equal((await sendCopiedFile(owner, 'pc02')).status, 403);
+  assert.equal((await sendCopiedFile(owner, lastId)).status, 403);
   const clipboardFile = Buffer.alloc(32 * 1024 * 1024, 'clipboard file fixture');
   assert.equal((await sendCopiedFile(owner, 'pc01', clipboardFile)).status, 200);
   const [clipboardTask] = (await api('/api/station/tools', { token: devices[0] })).tasks;
@@ -309,7 +311,7 @@ try {
   const ticket = (token, path, action, status = 200) =>
     api('/api/media/ticket', { token, body: { path, action }, status });
   try {
-    await ticket(devices[0], 'desk-pc02', 'read', 403);
+    await ticket(devices[0], 'desk-' + lastId, 'read', 403);
     await ticket(devices[0], 'teacher', 'publish', 403);
     const bad = await fetch(origin + '/media/teacher/whip', {
       method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: 'v=0\r\n'
@@ -318,9 +320,24 @@ try {
     const published = await Promise.all([
       ticket(owner, 'teacher', 'publish'),
       ticket(devices[0], 'desk-pc01', 'publish'),
-      ticket(devices[1], 'desk-pc02', 'publish')
+      ticket(devices[1], 'desk-' + lastId, 'publish')
     ]);
-    const teacherPublisher = publish(published[0], 'testsrc2', 15);
+    // Optional: build tests/BroadcastSmoke and set SLC_TEST_CHROME to Chrome for Testing.
+    const chrome = process.env.SLC_TEST_CHROME;
+    const teacherPublisher = chrome
+      ? spawn(resolve('tests/BroadcastSmoke/bin/Debug/net10.0-windows/BroadcastSmoke.exe'),
+        ['--chrome-source', ffmpegExe, chrome, lab], { windowsHide: true })
+      : publish(published[0], 'testsrc2', 15);
+    let chromeReady = false;
+    if (chrome) {
+      children.push({ child: teacherPublisher, label: 'Chrome test source', errors: '' });
+      teacherPublisher.stderr.on('data', chunk => console.error(chunk.toString()));
+      teacherPublisher.stdout.on('data', chunk => {
+        console.log(chunk.toString().trim());
+        if (chunk.toString().includes('PASS Chrome')) chromeReady = true;
+      });
+      teacherPublisher.stdin.end(published[0].token + '\n');
+    }
     publish(published[1], withDesktop ? 'desktop' : 'smptebars', 5);
     publish(published[2], 'testsrc2', 5);
     browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -333,7 +350,7 @@ try {
       page.on('pageerror', error => console.error(error.message));
     }
     const incoming = await Promise.all([
-      ticket(owner, 'desk-pc01', 'read'), ticket(owner, 'desk-pc02', 'read'),
+      ticket(owner, 'desk-pc01', 'read'), ticket(owner, 'desk-' + lastId, 'read'),
       ticket(devices[0], 'teacher', 'read'), ticket(devices[1], 'teacher', 'read')
     ]);
     await Promise.all(viewers.map(page => page.goto(origin + '/player.html')));
@@ -352,6 +369,19 @@ try {
       throw error;
     });
     console.log('PASS WebRTC on Windows loopback: one teacher to two readers, two desks to one teacher concurrently');
+    if (chrome) {
+      await waitFor(() => chromeReady, 'Chrome JPEG capture failed');
+      await Promise.all(viewers.slice(1).map(page => page.waitForFunction(() => {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(document.querySelector('video'), 0, 0, 100, 100);
+        const [r, , b] = ctx.getImageData(50, 50, 1, 1).data;
+        window.seenBlue ||= b > 160 && r < 100;
+        window.seenRed ||= r > 160 && b < 100;
+        return window.seenBlue && window.seenRed;
+      }, null, { timeout: 9000 })));
+      console.log('PASS Chrome window selection, JPEG and red/blue frames in both WebRTC receivers');
+    }
     const broadcastSessions = async state => {
       const response = await fetch('http://127.0.0.1:19197/v3/webrtcsessions/list', { signal: AbortSignal.timeout(2000) });
       assert.equal(response.status, 200, 'MediaMTX test API');
@@ -375,11 +405,24 @@ try {
     const presentation = await browser.newPage();
     await presentation.goto(origin + '/player.html?presentation=1');
     assert.equal(await presentation.locator('#empty').isVisible(), false);
+    await presentation.evaluate(() => {
+      window.frameReports = 0;
+      window.chrome ??= {};
+      window.chrome.webview = { postMessage(message) {
+        if (message.kind === 'frame' && message.id === 'teacher' && message.state === 'live') window.frameReports++;
+      } };
+      const draw = CanvasRenderingContext2D.prototype.drawImage;
+      CanvasRenderingContext2D.prototype.drawImage = function () {
+        CanvasRenderingContext2D.prototype.drawImage = draw;
+        throw new DOMException('Simulate a lost frame during startup', 'InvalidStateError');
+      };
+    });
     await presentation.evaluate(feed => window.classroomFeeds([{
       ...feed, id: 'teacher', label: 'Teacher', focus: true
     }], true), await ticket(devices[1], 'teacher', 'read'));
     await presentation.waitForFunction(() => document.querySelector('#focus .tile')?.dataset.state === 'live' &&
-      document.querySelector('#focus canvas')?.width > 0);
+      document.querySelector('#focus canvas')?.width > 0 && window.frameReports >= 2);
+    console.log('PASS live presentation survives a failed canvas draw and reports new decoded frames');
     const [currentPublisher] = await broadcastSessions('publish');
     teacherPublisher.kill();
     const retired = await fetch(origin + '/media/teacher/whip/' + currentPublisher.id, {

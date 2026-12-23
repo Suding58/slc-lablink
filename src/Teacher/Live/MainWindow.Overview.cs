@@ -18,7 +18,8 @@ namespace Classroom.Teacher;
 
 public partial class MainWindow
 {
-    private static readonly StringComparer OverviewNames = StringComparer.Create(CultureInfo.GetCultureInfo("th-TH"), true);
+    internal static readonly StringComparer OverviewNames = StringComparer.Create(CultureInfo.GetCultureInfo("th-TH"),
+        CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
     private static readonly IComparer<IPAddress?> OverviewIps = Comparer<IPAddress?>.Create((left, right) =>
     {
         if (left is null) return right is null ? 0 : 1;

@@ -37,6 +37,7 @@ public sealed record RoomSetupFile(int Version, string Origin, string Certificat
 
 public static class StationEnrollment
 {
+    public const int RoomCapacity = 100;
     public const int MaxStationNameLength = 48;
 
     public static string? StationName(string? text)
@@ -66,8 +67,9 @@ public static class StationEnrollment
     public static string? DeviceId(string value)
     {
         var id = value.Trim().ToLowerInvariant();
-        return id is { Length: 4 } && id.StartsWith("pc", StringComparison.Ordinal) &&
-            id[2..].All(char.IsAsciiDigit) ? id : null;
+        return id is { Length: 4 or 5 } && id.StartsWith("pc", StringComparison.Ordinal) &&
+            int.TryParse(id.AsSpan(2), NumberStyles.None, CultureInfo.InvariantCulture, out var n) &&
+            n is >= 1 and <= RoomCapacity && id == $"pc{n:00}" ? id : null;
     }
 
     public static string Code(Guid id, string secret, string fingerprint)

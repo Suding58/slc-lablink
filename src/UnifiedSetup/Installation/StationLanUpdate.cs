@@ -61,7 +61,8 @@ internal static class StationLanUpdate
                 (cause.HResult & unchecked((int)0xffff0000)) != unchecked((int)0x80070000) &&
                 cause.InnerException is { } inner)
                 cause = inner;
-            journal.Write("lan_update_failed", error: cause, reason: $"{Stage(progress)} ({progress}%) · {error.Message}");
+            journal.Write("lan_update_failed", error: cause is InvalidOperationException { InnerException: { } source } ? source : cause,
+                reason: $"{Stage(progress)} ({progress}%) · {error.Message}");
             success = false;
             detail = FailureDetail(cause, progress);
         }
@@ -105,6 +106,8 @@ internal static class StationLanUpdate
                 "ไม่พบชุดอัปเดตที่ขอหรือชุดอัปเดตเปลี่ยนไป กรุณาสั่งอัปเดตใหม่",
             HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError } =>
                 "ตรวจสอบ HTTPS ของเครื่องผู้ดูแลไม่ผ่าน ตรวจการจับคู่และเวลา Windows",
+            OperationCanceledException or TimeoutException when progress == 89 =>
+                "Update Service บนเครื่องผู้ใช้ตอบกลับช้า · ตรวจสถานะบริการและบันทึกอัปเดต",
             OperationCanceledException => "การติดต่อเครื่องผู้ดูแลเกินเวลาที่กำหนด กรุณาตรวจการเชื่อมต่อ LAN",
             HttpRequestException { StatusCode: { } status } => $"เครื่องผู้ดูแลตอบ HTTP {(int)status}",
             HttpRequestException or HttpIOException => "รับข้อมูลจากเครื่องผู้ดูแลไม่ครบ กรุณาตรวจการเชื่อมต่อ LAN",

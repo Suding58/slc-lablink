@@ -14,6 +14,7 @@ internal static class WindowsStudentSession
     private const int WtsConnectState = 8;
     private const int WtsClientProtocolType = 16;
     private const int WtsActive = 0;
+    private const int WtsDisconnected = 4;
     private const int RdpProtocol = 2;
     private const int TokenElevationType = 18;
     private const int TokenElevationTypeDefault = 1;
@@ -59,19 +60,23 @@ internal static class WindowsStudentSession
         return disconnect ? "Windows รับคำสั่งตัดการเชื่อมต่อแล้ว" : "Windows รับคำสั่งออกจากระบบแล้ว";
     }
 
-    private static bool IsActiveRemoteSession()
+    private static bool IsActiveRemoteSession() => RemoteState() == WtsActive;
+
+    public static bool IsDisconnected() => RemoteState() == WtsDisconnected;
+
+    private static int? RemoteState()
     {
         if (!WTSQuerySessionInformationW(0, CurrentSession, WtsClientProtocolType, out nint protocol, out int bytes))
-            return false;
+            return null;
         try
         {
-            if (protocol == 0 || bytes < sizeof(ushort) || Marshal.ReadInt16(protocol) != RdpProtocol) return false;
+            if (protocol == 0 || bytes < sizeof(ushort) || Marshal.ReadInt16(protocol) != RdpProtocol) return null;
         }
         finally { WTSFreeMemory(protocol); }
 
         if (!WTSQuerySessionInformationW(0, CurrentSession, WtsConnectState, out nint state, out bytes))
-            return false;
-        try { return state != 0 && bytes >= sizeof(int) && Marshal.ReadInt32(state) == WtsActive; }
+            return null;
+        try { return state != 0 && bytes >= sizeof(int) ? Marshal.ReadInt32(state) : null; }
         finally { WTSFreeMemory(state); }
     }
 

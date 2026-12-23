@@ -27,6 +27,11 @@ if (args is ["--set-installed-teacher-account", var schoolFile])
     School.SetInstalledTeacherAccount(schoolFile, ReadTeacherSetup());
     return;
 }
+if (args is ["--expand-room", var configuration])
+{
+    School.ExpandRoom(configuration);
+    return;
+}
 
 static TeacherAccountSetup ReadTeacherSetup()
 {
@@ -42,7 +47,10 @@ using var certificate = serverUri.Scheme == "https"
     ? X509CertificateLoader.LoadPkcs12FromFile(school.Certificate ??
         throw new InvalidOperationException("A trusted server certificate is required."), password)
     : null;
-var managedLan = certificate is not null && Environment.GetEnvironmentVariable("CLASSROOM_MANAGED_LAN") == "1";
+var lanMode = Environment.GetEnvironmentVariable("CLASSROOM_MANAGED_LAN");
+var managedLan = certificate is not null && lanMode == "1";
+// Local integration runs exercise enrollment over HTTPS without advertising a room on the LAN.
+var loopbackRoom = certificate is not null && serverUri.Host == "127.0.0.1" && lanMode == "loopback";
 const int callbackPort = 5079;
 if (serverUri.Port == callbackPort) throw new InvalidOperationException("Port 5079 is reserved for local media authentication.");
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -86,6 +94,17 @@ builder.Services.AddSignalR();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    // Shared Windows sessions have one IP but distinct, authenticated device IDs.
+    options.AddPolicy("station-login", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.IsInRole("device") ? Identity(context.User) : "unauthenticated", _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 15, Window = TimeSpan.FromMinutes(1), QueueLimit = 0
+        }));
+    options.AddPolicy("room-enrollment", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "", _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 2 * StationEnrollment.RoomCapacity, Window = TimeSpan.FromMinutes(1), QueueLimit = 0
+        }));
     options.AddPolicy("sign-in", context => RateLimitPartition.GetFixedWindowLimiter(
         context.Connection.RemoteIpAddress?.ToString() ?? "", _ => new FixedWindowRateLimiterOptions
         {
@@ -145,8 +164,8 @@ app.Use(async (context, next) =>
     await next();
 });
 app.UseStaticFiles();
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ready" }));
@@ -211,11 +230,12 @@ teacher.MapPost("/student-source/roster", async (string format, HttpContext cont
 });
 if (certificate is not null)
 {
-    var enrollment = new Enrollment(school, pairings, certificate.GetCertHashString(HashAlgorithmName.SHA256), managedLan, roomName);
+    var enrollment = new Enrollment(school, pairings, certificate.GetCertHashString(HashAlgorithmName.SHA256),
+        managedLan || loopbackRoom, roomName);
     app.MapPost("/api/enrollment", (EnrollmentStart request, HttpContext context) => enrollment.Start(request, context))
         .RequireRateLimiting("enrollment");
     app.MapPost("/api/enrollment/discover", (RoomEnrollmentStart request, HttpContext context) => enrollment.StartDiscovered(request, context))
-        .RequireRateLimiting("enrollment");
+        .RequireRateLimiting("room-enrollment");
     app.MapGet("/api/enrollment/{id:guid}", (Guid id, HttpContext context) => enrollment.Read(id, context));
     app.MapPost("/api/enrollment/{id:guid}/claim", (Guid id, HttpContext context) => enrollment.Claim(id, context));
     app.MapPost("/api/enrollment/{id:guid}/cancel", (Guid id, HttpContext context) => enrollment.CancelDiscovered(id, context));
@@ -414,7 +434,7 @@ station.MapGet("/tools/files/{id:guid}", (Guid id, HttpContext context, Manageme
     tools.File(Identity(context.User), id, context.Response));
 station.MapPost("/tools/audio", (AudioFrame frame, ClaimsPrincipal principal, Management tools) =>
     tools.WriteAudio(Identity(principal), frame) ? Results.NoContent() : Results.Conflict());
-station.MapPost("/pulse", (StudentPulse pulse, HttpContext context, Room room, ActivityStore store, ScreenNoticeStore notices, RoomWorkflow workflow) =>
+station.MapPost("/pulse", (StudentPulse pulse, HttpContext context, Room room, ScreenNoticeStore notices, RoomWorkflow workflow) =>
 {
     if (pulse.SessionId is { Length: > 40 } || pulse.VideoError is { Length: > 180 } ||
         pulse.WebRevision is not null && !BrowserRules.ValidRevision(pulse.WebRevision) ||
@@ -425,10 +445,10 @@ station.MapPost("/pulse", (StudentPulse pulse, HttpContext context, Room room, A
         pulse.WindowsSessionInstance == Guid.Empty ||
         pulse.DetectedWakeMac is { } mac && WakeOnLan.NormalizeMac(mac) is null) return Results.BadRequest();
     var id = Identity(context.User);
-    var state = room.Pulse(id, pulse, store.Student(id, pulse.SessionId), context.Connection.RemoteIpAddress);
+    var state = room.Pulse(id, pulse, context.Connection.RemoteIpAddress);
     return Results.Ok(state with { Notice = pulse.ScreenNotices ? notices.Next(id, Credential(context.User)) : null, RoomName = roomName, Power = pulse.Workflow ? workflow.Pending(id) : null });
 });
-station.MapPost("/login", async (StudentLogin login, ClaimsPrincipal principal, ActivityStore store,
+station.MapPost("/login", async (StudentLogin login, ClaimsPrincipal principal,
     StudentDirectory directory, Room room, CancellationToken stop) =>
 {
     var studentId = login.StudentId?.Trim();
@@ -437,11 +457,16 @@ station.MapPost("/login", async (StudentLogin login, ClaimsPrincipal principal, 
     try { student = await directory.Find(studentId!, stop); }
     catch (StudentDirectoryUnavailableException) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
     if (student is null) return Results.NotFound();
-    var device = Identity(principal);
-    var session = store.SignIn(device, student.StudentCode);
-    room.RememberStudent(device, session.Id, student);
-    return Results.Ok(session);
-}).RequireRateLimiting("sign-in");
+    var session = room.SignIn(Identity(principal), Credential(principal), student, stop, out var activeStation);
+    if (activeStation is not null) return Results.Conflict(new StudentLoginConflict(activeStation));
+    return session is null ? Results.Conflict() : Results.Ok(session);
+}).RequireRateLimiting("station-login");
+station.MapPost("/logout", (StudentLogout logout, ClaimsPrincipal principal, Room room) =>
+{
+    if (!Guid.TryParseExact(logout.SessionId, "N", out _)) return Results.BadRequest();
+    room.SignOut(Identity(principal), logout.SessionId);
+    return Results.NoContent();
+});
 station.MapPost("/log", (Activity[] entries, ClaimsPrincipal principal, ActivityStore store) =>
     store.Append(Identity(principal), entries) ? Results.NoContent() : Results.BadRequest());
 station.MapPost("/log-batch", (Activity[] entries, ClaimsPrincipal principal, ActivityStore store) =>

@@ -59,8 +59,33 @@ try
         var testPipe = "slc-test-" + Guid.NewGuid().ToString("N");
         using var pipe = NamedPipeServerStreamAcl.Create(testPipe, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.FirstPipeInstance | PipeOptions.Asynchronous, 65536, 4096, UpdateHost.AccessFor(identity.User!));
+        // Query an always-running Windows service for the status only. The test pipe is isolated.
+        async Task ExpectFailure(string name, string contains)
+        {
+            try { await StationServiceHealth.EnsureReady(machine, testPipe, name, 0); }
+            catch (InvalidOperationException ex) when (ex.Message.Contains(contains))
+            {
+                Console.WriteLine($"PASS preflight: {contains}");
+                return;
+            }
+            throw new Exception($"Expected failure: {contains}");
+        }
+        await ExpectFailure(testPipe, "ไม่พบ SLC LabLink Update Service");
+        await ExpectFailure("RpcSs", "อ่านข้อมูลบัญชี");
+        var accountFile = Path.Combine(machine, "account.sid");
+        File.WriteAllText(accountFile, "S-1-5-7");
+        await ExpectFailure("RpcSs", "บัญชี Windows ไม่ตรง");
+        File.WriteAllText(accountFile, identity.User!.Value);
+        File.WriteAllText(Path.Combine(machine, "transaction"), "test");
+        await ExpectFailure("RpcSs", "มีงานค้าง");
+        var listening = pipe.WaitForConnectionAsync(timeout.Token);
+        var checking = StationServiceHealth.EnsureReady(machine, testPipe, "RpcSs", 3000);
+        Assert(!checking.IsCompleted, "preflight waits for the previous transaction");
+        File.Delete(Path.Combine(machine, "transaction"));
+        await checking;
+        Assert(!listening.IsCompleted, "preflight leaves the pipe free for the signed update");
         var client = StationServiceUpdate.Commit(pending, testPipe, machine);
-        await pipe.WaitForConnectionAsync(timeout.Token);
+        await listening;
         var staged = Path.Combine(machine, "test-received");
         await UpdateHost.Stage(pipe, staged, trusted, oldBuild, timeout.Token);
         var id = Guid.NewGuid();

@@ -145,7 +145,7 @@ sealed class Enrollment(School school, StationPairings pairings, string fingerpr
             if (pending.Count >= 160) return Results.StatusCode(StatusCodes.Status429TooManyRequests);
             var address = context.Connection.RemoteIpAddress?.ToString() ?? "—";
             if (pending.Values.Count(item => item.Request.RoomName is not null && item.Request.Address == address &&
-                item.Profile is null && item.State is "pending" or "approved") >= 4)
+                item.Profile is null && item.State is "pending" or "approved") >= StationEnrollment.RoomCapacity)
                 return Results.StatusCode(StatusCodes.Status429TooManyRequests);
             var request = new EnrollmentRequest(Guid.NewGuid(), "", address, DateTimeOffset.UtcNow.AddMinutes(4), roomName, computer,
                 ApprovalWithoutCode: true, StationName: stationName);
@@ -259,7 +259,7 @@ sealed class Enrollment(School school, StationPairings pairings, string fingerpr
 
     private Device? AvailableDevice() => school.Devices.Where(device => StationEnrollment.DeviceId(device.Id) == device.Id &&
             !Occupied(device.Id) && !pending.Values.Any(item => item.Request.DeviceId == device.Id && item.State == "pending"))
-        .OrderBy(device => device.Id, StringComparer.Ordinal).FirstOrDefault();
+        .OrderBy(device => device.Id.Length).ThenBy(device => device.Id, StringComparer.Ordinal).FirstOrDefault();
 
     private Pending? Authorized(Guid id, HttpContext context)
     {

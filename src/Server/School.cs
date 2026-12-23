@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Classroom.Client;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
@@ -51,7 +52,7 @@ sealed record School(string Origin, string Data, string? Certificate, string? Ce
     public static void Initialize(string root, string origin, int count, TeacherAccountSetup? setup = null)
     {
         using var api = new ClassroomApi(origin);
-        if (count is < 1 or > 80) throw new ArgumentOutOfRangeException(nameof(count));
+        if (count is < 1 or > StationEnrollment.RoomCapacity) throw new ArgumentOutOfRangeException(nameof(count));
         Directory.CreateDirectory(root);
         string serverPath = Path.Combine(root, "server.json");
         if (File.Exists(serverPath)) throw new IOException("This lab already has a server.json.");
@@ -74,6 +75,36 @@ sealed record School(string Origin, string Data, string? Certificate, string? Ce
             Write($"{device.Id}.json", new AgentConfig(school.Origin, device.Id, device.Key));
         if (setup is null) Write("credentials.json", new { teacher, studentIds });
         Console.WriteLine($"Created lab configuration in {Path.GetFullPath(root)}");
+    }
+
+    public static void ExpandRoom(string configuration)
+    {
+        var school = Load(configuration);
+        var existing = school.Devices.Select(device => device.Id).ToHashSet(StringComparer.Ordinal);
+        if (existing.Count != school.Devices.Length || existing.Any(id => StationEnrollment.DeviceId(id) != id))
+            throw new InvalidDataException("ตรวจพบรหัสเครื่องซ้ำหรืออยู่นอกช่วง PC01–PC100");
+        if (existing.Count == StationEnrollment.RoomCapacity) return;
+
+        // Keep custom fields, accounts and existing keys intact. New slots use
+        // normal administrator-approved enrollment; no reusable keys are exported.
+        var root = JsonNode.Parse(File.ReadAllText(configuration),
+            new JsonNodeOptions { PropertyNameCaseInsensitive = true })!.AsObject();
+        var devices = root["devices"]!.AsArray();
+        for (int n = 1; n <= StationEnrollment.RoomCapacity; n++)
+        {
+            var id = $"pc{n:00}";
+            if (existing.Contains(id)) continue;
+            var slot = new Device(id, id.ToUpperInvariant(), Convert.ToHexString(HashKey(Secret())));
+            devices.Add(JsonSerializer.SerializeToNode(slot, Config.Json));
+        }
+        var temp = configuration + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, root.ToJsonString(Config.Json));
+            _ = Load(temp);
+            File.Replace(temp, configuration, null);
+        }
+        finally { File.Delete(temp); }
     }
 
     public static void SetInstalledTeacherAccount(string configuration, TeacherAccountSetup setup)

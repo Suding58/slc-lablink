@@ -50,6 +50,7 @@ internal static partial class Installer
                     StopInstalledApp(role, root, detail => report(new(50, detail)));
                 }, () =>
                 {
+                    if (role == "teacher") ExpandInstalledRoom(report, 61);
                     report(new(65, "กำลังทดสอบเปิดโปรแกรมเบื้องหลัง"));
                     VerifyAppStartup(role, ExecutableFor(role, App(root)));
                     if (role == "teacher") EnableTeacherDiscovery();

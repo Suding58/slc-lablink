@@ -9,5 +9,6 @@
     <ProjectReference Include="../../src/Client/Classroom.Client.csproj" />
     <ProjectReference Include="../../src/UpdateService/Classroom.UpdateService.csproj" />
     <Compile Include="../../src/UnifiedSetup/Installation/StationServiceUpdate.cs" />
+    <Compile Include="../../src/UnifiedSetup/Installation/StationServiceHealth.cs" />
   </ItemGroup>
 </Project>

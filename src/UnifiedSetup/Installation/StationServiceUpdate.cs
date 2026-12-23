@@ -45,10 +45,14 @@ internal static class StationServiceUpdate
         var token = timeout.Token;
         using var pipe = new NamedPipeClientStream(".", pipeName, PipeAccessRights.ReadWrite, PipeOptions.Asynchronous,
             TokenImpersonationLevel.Identification, HandleInheritability.None);
-        try { await pipe.ConnectAsync(8000, token).ConfigureAwait(false); }
-        catch (Exception error) when (error is TimeoutException or UnauthorizedAccessException)
+        try { await pipe.ConnectAsync(15000, token).ConfigureAwait(false); }
+        catch (UnauthorizedAccessException error)
         {
-            throw new InvalidOperationException("ติดต่อ SLC LabLink Update Service ไม่ได้ กรุณาเปิดบริการหรือซ่อมแซมผู้ใช้", error);
+            throw new InvalidOperationException("Windows ปฏิเสธสิทธิ์ติดต่อ Update Service · ตรวจบัญชี Windows ที่ติดตั้ง (รหัส 5)", error);
+        }
+        catch (TimeoutException error)
+        {
+            throw new InvalidOperationException("Update Service ไม่ตอบรับภายใน 15 วินาที · ตรวจสถานะบริการและงานอัปเดตในเซสชันอื่น", error);
         }
 
         async Task SendFile(string name)

@@ -10,7 +10,10 @@ sealed record MediaAuth(string? Token, string Action, string Path, string Protoc
 sealed class Room(School school, ActivityStore store, StationPairings pairings)
 {
     private sealed record Station(StudentPulse Pulse, string? Student, DateTimeOffset Seen, DirectoryStudent? Profile);
-    private sealed record StudentProfile(string SessionId, DirectoryStudent Student);
+    private sealed record Login(StudentSession Session, DirectoryStudent? Profile, long Seen, bool Confirmed)
+    {
+        public bool Active => Environment.TickCount64 - Seen < StationGrace.TotalMilliseconds;
+    }
     private sealed record Grant(string Path, string Action, DateTimeOffset Expires, string Subject);
     private sealed record FallbackFrame(byte[] Bytes, DateTimeOffset Received);
     private sealed record BroadcastImage(Guid Id, byte[] Bytes, string Owner, DateTimeOffset Received);
@@ -18,7 +21,9 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
     private readonly object gate = new();
     private readonly Dictionary<string, RememberedStation> connectedStations = store.RememberedStations();
     private readonly Dictionary<string, Station> stations = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, StudentProfile> profiles = new(StringComparer.Ordinal);
+    // Allow a reconnect after a server restart. Only current owners may renew, never historical sessions.
+    private readonly Dictionary<string, Login> logins = store.CurrentSessions().ToDictionary(
+        item => item.Key, item => new Login(item.Value, null, Environment.TickCount64, true), StringComparer.Ordinal);
     private readonly Dictionary<string, Grant> grants = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTimeOffset> fallbackUntil = new(StringComparer.Ordinal);
     private readonly Dictionary<string, FallbackFrame> fallbackFrames = new(StringComparer.Ordinal);
@@ -36,7 +41,7 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
     private Dictionary<string, Guid> broadcastStills = new(StringComparer.Ordinal);
 
     private bool Active => leaseExpiry > DateTimeOffset.UtcNow;
-    private static readonly TimeSpan StationGrace = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan StationGrace = TimeSpan.FromSeconds(StudentLogin.OfflineGraceSeconds);
 
     public bool SetPlan(string credential, ViewPlan next)
     {
@@ -99,7 +104,7 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
     private static string? CanonicalAddress(IPAddress? address) =>
         (address is { IsIPv4MappedToIPv6: true } ? address.MapToIPv4() : address)?.ToString();
 
-    public StationState Pulse(string id, StudentPulse pulse, string? student, IPAddress? address)
+    public StationState Pulse(string id, StudentPulse pulse, IPAddress? address)
     {
         lock (gate)
         {
@@ -115,10 +120,19 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
                 store.RememberStation(id, station);
                 connectedStations[id] = station;
             }
-            profiles.TryGetValue(id, out var profile);
-            var matchingProfile = profile?.SessionId == pulse.SessionId && profile?.Student.StudentCode == student
-                ? profile?.Student : null;
-            stations[id] = new(pulse, student, now, matchingProfile);
+            logins.TryGetValue(id, out var login);
+            var rejected = pulse.SessionId is not null && login?.Session.Id != pulse.SessionId;
+            if (rejected) pulse = pulse with { SessionId = null, Entry = EntryState.Waiting };
+            if (login is not null)
+            {
+                if (pulse.SessionId is not null)
+                    logins[id] = login with { Seen = Environment.TickCount64, Confirmed = true };
+                // A waiting pulse may already be in flight while the login response is being delivered.
+                else if (!rejected && (login.Confirmed || !login.Active))
+                    SignOut(id, login.Session.Id);
+            }
+            stations[id] = pulse.SessionId is null ? new(pulse, null, now, null)
+                : new(pulse, login!.Session.User, now, login.Profile);
             var focus = Active && plan.Focus == id;
             var capture = focus ? (plan.NativeResolution && pulse.ExtendedViewer ? "focus-native" : "focus")
                 : Active && plan.Desks.Contains(id) ? "preview" : "off";
@@ -131,13 +145,45 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
                 AdministratorStationName: pairings.AdministratorName(id), SeparateCursor: focus && plan.SeparateCursor,
                 LockSeconds: timed?.Expires is { } expires ? Math.Max(1, (int)Math.Ceiling((expires - now).TotalSeconds)) : null,
                 RestoreLocks: timed?.Restore ?? StationLocks.None,
-                BroadcastSnapshot: broadcast ? BroadcastSnapshotFor(id) : null);
+                BroadcastSnapshot: broadcast ? BroadcastSnapshotFor(id) : null, SessionRejected: rejected);
         }
     }
 
-    public void RememberStudent(string device, string session, DirectoryStudent student)
+    public StudentSession? SignIn(string device, string credential, DirectoryStudent student, CancellationToken stop,
+        out string? activeStation)
     {
-        lock (gate) profiles[device] = new(session, student);
+        lock (gate)
+        {
+            activeStation = null;
+            stop.ThrowIfCancellationRequested();
+            if (pairings.Credential(device) != credential) return null;
+            var owner = logins.FirstOrDefault(item => item.Value.Session.User == student.StudentCode);
+            if (owner.Value is { Active: true })
+            {
+                if (owner.Key == device) return owner.Value.Session;
+                // Resolve the label while the login still belongs to this seat, including recent renames.
+                activeStation = pairings.AdministratorName(owner.Key) ?? connectedStations.GetValueOrDefault(owner.Key)?.Name
+                    ?? school.Devices.FirstOrDefault(d => d.Id == owner.Key)?.Name ?? owner.Key.ToUpperInvariant();
+                return null;
+            }
+            if (logins.TryGetValue(device, out var current) && current.Active) return null;
+            var session = store.SignIn(device, student.StudentCode);
+            if (owner.Key is not null) logins.Remove(owner.Key);
+            logins[device] = new(session, student, Environment.TickCount64, false);
+            return session;
+        }
+    }
+
+    public void SignOut(string device, string session)
+    {
+        lock (gate)
+        {
+            if (!logins.TryGetValue(device, out var current) || current.Session.Id != session) return;
+            store.SignOut(device, session);
+            logins.Remove(device);
+            if (stations.TryGetValue(device, out var station) && station.Pulse.SessionId == session)
+                stations[device] = new(station.Pulse with { SessionId = null, Entry = EntryState.Waiting }, null, station.Seen, null);
+        }
     }
 
     public void ReleaseStation(string device)
@@ -145,7 +191,7 @@ sealed class Room(School school, ActivityStore store, StationPairings pairings)
         lock (gate)
         {
             stations.Remove(device);
-            profiles.Remove(device);
+            logins.Remove(device);
             connectedStations.Remove(device);
             store.ForgetStation(device);
             fallbackUntil.Remove(device);

@@ -23,11 +23,11 @@ public partial class MainWindow
         {
             var requested = await service.Get<bool>("api/teacher/broadcast-fallback", lifetime.Token);
             if (closing || !BroadcastLives || credential != service.Token) return;
-            if (!requested || broadcastControlsOpen) { StopBroadcastFallback(); return; }
+            if (!requested || broadcastControlsOpen || broadcastSource.Problem is not null) { StopBroadcastFallback(); return; }
             if (broadcastFallback is not null) return;
             var worker = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
             broadcastFallback = worker;
-            _ = SendBroadcastFallback(service, credential, broadcastWindow, worker);
+            _ = SendBroadcastFallback(service, credential, broadcastSource.Handle, worker);
         }
         catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.NotFound)
         { broadcastFallbackUnsupported = true; }
@@ -39,7 +39,7 @@ public partial class MainWindow
         var stop = worker.Token;
         try
         {
-            await foreach (var frame in JpegScreenCapture.Read(captureExecutable, window, stop))
+            await foreach (var frame in compatibilityFrames?.Backup(stop) ?? JpegScreenCapture.Read(captureExecutable, window, stop))
             {
                 if (!BroadcastLives || service.Token != credential) break;
                 await service.PostImage("api/teacher/broadcast-fallback", frame, stop);

@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [ipaddress] $ServerAddress,
-    [ValidateRange(1,80)] [int] $Stations = 2,
+    [ValidateRange(1,100)] [int] $Stations = 2,
     [ValidateRange(1025,65535)] [int] $Port = 5078
 )
 
@@ -61,7 +61,7 @@ finally {
     $caKey.Dispose()
     $serverKey.Dispose()
 }
-foreach ($configFile in Get-ChildItem -LiteralPath $pending -File -Filter '*.json' | Where-Object Name -Match '^(teacher|pc[0-9]{2})\.json$') {
+foreach ($configFile in Get-ChildItem -LiteralPath $pending -File -Filter '*.json' | Where-Object Name -Match '^(teacher|pc(0[1-9]|[1-9][0-9]|100))\.json$') {
     $configuration = Get-Content -LiteralPath $configFile.FullName -Raw | ConvertFrom-Json
     $configuration.certificateSha256 = $pin
     if ($configFile.Name -eq 'teacher.json') {

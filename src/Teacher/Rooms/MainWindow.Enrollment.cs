@@ -204,7 +204,7 @@ public partial class MainWindow
                 var selected = (list.SelectedItem as StationPairing)?.PairingId;
                 var items = await service.Get<StationPairing[]>("api/teacher/pairings", stop);
                 if (stop.IsCancellationRequested) return;
-                list.ItemsSource = items.OrderBy(PairedName, StringComparer.CurrentCultureIgnoreCase).ToArray();
+                list.ItemsSource = items.OrderBy(PairedName, OverviewNames).ToArray();
                 list.SelectedItem = items.FirstOrDefault(item => item.PairingId == selected);
                 status.Text = message ?? (items.Length == 0 ? "ยังไม่มีเครื่องที่จับคู่" : $"จับคู่แล้ว {items.Length} เครื่อง");
             }

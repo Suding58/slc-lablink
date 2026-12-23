@@ -370,10 +370,10 @@ internal sealed class StudentHomeWindow : Window
     {
         if (state != EntryState.Waiting || settings is not null || closingForRoom) return;
         if (IsVisible) Hide();
-        entry ??= new StudentEntryWindow(theme, config.DeviceId!, id => runtime?.RequestLogin(id) ??
+        entry ??= new StudentEntryWindow(theme, config.DeviceId!, (id, cancel) => runtime?.RequestLogin(id, cancel) ??
             Task.FromResult<string?>("โปรแกรมบนเครื่องผู้ใช้กำลังเริ่มทำงาน ลองอีกครั้ง"),
-            () => settings is null && !closingForRoom && runtime is { } agent
-                ? agent.RequestGuest()
+            cancel => settings is null && !closingForRoom && runtime is { } agent
+                ? agent.RequestGuest(cancel)
                 : Task.FromResult(false), ToggleTheme);
         entry.BringForward(activate);
     }
